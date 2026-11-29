@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import type { FormEvent } from "react"
 import {
   createCloudClass,
   createCloudGrade,
@@ -14,7 +15,6 @@ export default function GradeClassManager() {
       grades: [],
       classes: [],
     })
-
   const [gradeName, setGradeName] = useState("")
   const [selectedGrade, setSelectedGrade] = useState("")
   const [section, setSection] = useState("")
@@ -44,42 +44,20 @@ export default function GradeClassManager() {
 
   useEffect(() => {
     mountedRef.current = true
-
-    async function init() {
-      try {
-        const result = await fetchCloudConfiguration()
-        if (!mountedRef.current) return
-        setConfiguration(result)
-        setError("")
-      } catch (err) {
-        if (!mountedRef.current) return
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Failed to load school configuration."
-        )
-      } finally {
-        if (mountedRef.current) setLoading(false)
-      }
-    }
-
-    void init()
-
+    void loadConfiguration()
     return () => {
       mountedRef.current = false
     }
-  }, [])
+  }, [loadConfiguration])
 
   async function runAction(
     action: () => Promise<unknown>,
     successMessage: string
   ) {
     if (busy) return false
-
     setBusy(true)
     setError("")
     setMessage("")
-
     try {
       await action()
       await loadConfiguration()
@@ -89,11 +67,7 @@ export default function GradeClassManager() {
       return true
     } catch (err) {
       if (mountedRef.current) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Operation failed."
-        )
+        setError(err instanceof Error ? err.message : "Operation failed.")
       }
       return false
     } finally {
@@ -103,52 +77,72 @@ export default function GradeClassManager() {
     }
   }
 
-  async function handleAddGrade() {
+  async function handleAddGrade(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     const name = gradeName.trim()
     if (!name) return
+
+    const duplicate = configuration.grades.some(
+      (grade) => grade.name.trim().toLowerCase() === name.toLowerCase()
+    )
+    if (duplicate) {
+      setError(`Grade "${name}" already exists.`)
+      setMessage("")
+      return
+    }
 
     const success = await runAction(
       () => createCloudGrade(name),
       "Grade added successfully."
     )
-
     if (success) setGradeName("")
   }
 
-  async function handleAddClass() {
+  async function handleAddClass(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
     const division = section.trim()
     if (!selectedGrade || !division) return
+
+    const duplicate = configuration.classes.some(
+      (schoolClass) =>
+        schoolClass.grade_id === selectedGrade &&
+        schoolClass.section.trim().toLowerCase() === division.toLowerCase()
+    )
+    if (duplicate) {
+      const gradeLabel =
+        configuration.grades.find((g) => g.id === selectedGrade)?.name ??
+        "selected grade"
+      setError(`Class "${gradeLabel} ${division}" already exists.`)
+      setMessage("")
+      return
+    }
 
     const success = await runAction(
       () => createCloudClass(selectedGrade, division),
       "Class added successfully."
     )
-
     if (success) setSection("")
   }
 
-  async function handleDeleteGrade(
-    id: string,
-    name: string
-  ) {
+  async function handleDeleteGrade(id: string, name: string) {
     if (!window.confirm(`Delete ${name}?`)) return
-
     const success = await runAction(
       () => deleteCloudGrade(id),
       "Grade deleted successfully."
     )
-
     if (success && selectedGrade === id) {
       setSelectedGrade("")
     }
   }
 
-  async function handleDeleteClass(
-    id: string,
-    name: string
-  ) {
-    if (!window.confirm(`Delete class ${name}?`)) return
-
+  async function handleDeleteClass(id: string, name: string) {
+    if (
+      !window.confirm(
+        `Delete class ${name}?\n\nExisting timetable and relief history records referencing "${name}" will remain preserved.`
+      )
+    ) {
+      return
+    }
     await runAction(
       () => deleteCloudClass(id),
       "Class deleted successfully."
@@ -159,7 +153,7 @@ export default function GradeClassManager() {
     <section className="space-y-5 rounded-xl border border-slate-700 bg-slate-800 p-5">
       <div>
         <h2 className="text-lg font-semibold text-cyan-400">
-          School Grades & Classes
+          School Grades &amp; Classes
         </h2>
         <p className="mt-1 text-sm text-slate-400">
           Manage school grades and class divisions.
@@ -167,13 +161,18 @@ export default function GradeClassManager() {
       </div>
 
       {error && (
-        <p role="alert" className="rounded-lg bg-red-950 p-3 text-sm text-red-300">
+        <p
+          role="alert"
+          className="rounded-lg bg-red-950 p-3 text-sm text-red-300"
+        >
           {error}
         </p>
       )}
-
       {message && (
-        <p role="status" className="rounded-lg bg-green-950 p-3 text-sm text-green-300">
+        <p
+          role="status"
+          className="rounded-lg bg-green-950 p-3 text-sm text-green-300"
+        >
           {message}
         </p>
       )}
@@ -184,7 +183,12 @@ export default function GradeClassManager() {
         </p>
       ) : (
         <>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <form
+            onSubmit={(event) => {
+              void handleAddGrade(event)
+            }}
+            className="grid gap-3 sm:grid-cols-2"
+          >
             <div>
               <label
                 htmlFor="new-grade"
@@ -203,17 +207,21 @@ export default function GradeClassManager() {
             </div>
             <div className="flex items-end">
               <button
-                type="button"
+                type="submit"
                 disabled={busy || !gradeName.trim()}
-                onClick={() => void handleAddGrade()}
-                className="rounded-lg bg-cyan-600 px-4 py-3 font-medium text-white disabled:opacity-40"
+                className="rounded-lg bg-cyan-600 px-4 py-3 font-medium text-white hover:bg-cyan-500 disabled:opacity-40"
               >
                 Add Grade
               </button>
             </div>
-          </div>
+          </form>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <form
+            onSubmit={(event) => {
+              void handleAddClass(event)
+            }}
+            className="grid gap-3 sm:grid-cols-3"
+          >
             <div>
               <label
                 htmlFor="class-grade"
@@ -254,15 +262,14 @@ export default function GradeClassManager() {
             </div>
             <div className="flex items-end">
               <button
-                type="button"
+                type="submit"
                 disabled={busy || !selectedGrade || !section.trim()}
-                onClick={() => void handleAddClass()}
-                className="rounded-lg bg-cyan-600 px-4 py-3 font-medium text-white disabled:opacity-40"
+                className="rounded-lg bg-cyan-600 px-4 py-3 font-medium text-white hover:bg-cyan-500 disabled:opacity-40"
               >
                 Add Class
               </button>
             </div>
-          </div>
+          </form>
 
           <div className="grid gap-5 lg:grid-cols-2">
             <div className="rounded-lg bg-slate-900 p-4">
@@ -306,19 +313,18 @@ export default function GradeClassManager() {
                     (item) => item.id === schoolClass.grade_id
                   )
                   const name = `${grade?.name ?? "Grade"} ${schoolClass.section}`
-
                   return (
                     <div
                       key={schoolClass.id}
                       className="flex items-center justify-between gap-3 rounded-lg bg-slate-800 p-3"
                     >
-                      <span className="text-sm text-slate-200">
-                        {name}
-                      </span>
+                      <span className="text-sm text-slate-200">{name}</span>
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void handleDeleteClass(schoolClass.id, name)}
+                        onClick={() =>
+                          void handleDeleteClass(schoolClass.id, name)
+                        }
                         className="text-sm text-red-400 hover:text-red-300 disabled:opacity-40"
                       >
                         Delete

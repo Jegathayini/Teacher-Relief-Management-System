@@ -5,12 +5,17 @@ import {
 } from "../services/api"
 import type { AcademicYearStatus } from "../services/api"
 
-export default function AcademicYearManager() {
+type AcademicYearManagerProps = {
+  onRolloverComplete?: () => void
+}
+
+export default function AcademicYearManager({
+  onRolloverComplete,
+}: AcademicYearManagerProps) {
   const [status, setStatus] = useState<AcademicYearStatus | null>(null)
-  const [newYear, setNewYear] = useState(2027)
+  const [newYearInput, setNewYearInput] = useState("2027")
   const [startDate, setStartDate] = useState("2027-01-01")
   const [confirmation, setConfirmation] = useState("")
-
   const [loading, setLoading] = useState(true)
   const [resetting, setResetting] = useState(false)
   const [error, setError] = useState("")
@@ -20,13 +25,13 @@ export default function AcademicYearManager() {
   const loadAcademicYear = useCallback(async () => {
     setLoading(true)
     setError("")
-
     try {
       const value = await fetchCloudAcademicYear()
       if (!mountedRef.current) return
+      const nextYear = value.year + 1
       setStatus(value)
-      setNewYear(value.year + 1)
-      setStartDate(`${value.year + 1}-01-01`)
+      setNewYearInput(String(nextYear))
+      setStartDate(`${nextYear}-01-01`)
       setConfirmation("")
     } catch (err) {
       if (!mountedRef.current) return
@@ -42,44 +47,24 @@ export default function AcademicYearManager() {
 
   useEffect(() => {
     mountedRef.current = true
-
-    async function init() {
-      try {
-        const value = await fetchCloudAcademicYear()
-        if (!mountedRef.current) return
-        setStatus(value)
-        setNewYear(value.year + 1)
-        setStartDate(`${value.year + 1}-01-01`)
-        setConfirmation("")
-        setError("")
-      } catch (err) {
-        if (!mountedRef.current) return
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Failed to load academic year."
-        )
-      } finally {
-        if (mountedRef.current) setLoading(false)
-      }
-    }
-
-    void init()
-
+    void loadAcademicYear()
     return () => {
       mountedRef.current = false
     }
-  }, [])
+  }, [loadAcademicYear])
 
-  const expectedConfirmation = `RESET ${newYear}`
-
+  const parsedNewYear = Number.parseInt(newYearInput.trim(), 10)
   const validYear =
     status !== null &&
-    Number.isInteger(newYear) &&
-    newYear === status.year + 1
-
-  const validStartDate = startDate === `${newYear}-01-01`
-
+    /^\d{4}$/.test(newYearInput.trim()) &&
+    Number.isInteger(parsedNewYear) &&
+    parsedNewYear === status.year + 1
+  const expectedConfirmation = validYear
+    ? `RESET ${parsedNewYear}`
+    : status
+      ? `RESET ${status.year + 1}`
+      : "RESET YYYY"
+  const validStartDate = validYear && startDate === `${parsedNewYear}-01-01`
   const canReset =
     !loading &&
     !resetting &&
@@ -89,40 +74,36 @@ export default function AcademicYearManager() {
 
   async function handleReset() {
     if (!canReset || !status) return
-
     const approved = window.confirm(
-      `Archive academic year ${status.year} and start ${newYear}?\n\n` +
-      "Current timetable and free-period records will be archived " +
-      "and cleared from the active timetable.\n\n" +
-      "Only proceed after verifying a database backup and " +
-      "testing the rollover on disposable school data."
+      `Archive academic year ${status.year} and start ${parsedNewYear}?\n\n` +
+        "Current timetable and free-period records will be archived " +
+        "and cleared from the active timetable.\n\n" +
+        "Only proceed after verifying a database backup and " +
+        "testing the rollover on disposable school data."
     )
-
     if (!approved) return
 
     setResetting(true)
     setError("")
     setSuccess("")
-
     try {
       await rolloverAcademicYear(
-        newYear,
+        parsedNewYear,
         startDate,
         confirmation.trim()
       )
-
       const updated = await fetchCloudAcademicYear()
       if (!mountedRef.current) return
-
+      const nextYear = updated.year + 1
       setStatus(updated)
-      setNewYear(updated.year + 1)
-      setStartDate(`${updated.year + 1}-01-01`)
+      setNewYearInput(String(nextYear))
+      setStartDate(`${nextYear}-01-01`)
       setConfirmation("")
-
       setSuccess(
         `Academic year successfully changed to ${updated.year}. ` +
-        "Refresh the application to load the new timetable."
+          "Previous timetable records have been archived."
       )
+      onRolloverComplete?.()
     } catch (err) {
       if (!mountedRef.current) return
       setError(
@@ -141,10 +122,9 @@ export default function AcademicYearManager() {
         <h2 className="text-lg font-semibold text-white">
           Academic Year Management
         </h2>
-
         <p className="mt-1 text-sm text-slate-400">
-          Archive current timetables and begin a new academic year
-          while preserving teachers, grades, absences, and relief history.
+          Archive current timetables and begin a new academic year while
+          preserving teachers, grades, absences, and relief history.
         </p>
       </div>
 
@@ -153,7 +133,6 @@ export default function AcademicYearManager() {
           Loading academic year from Supabase...
         </p>
       )}
-
       {error && (
         <p
           role="alert"
@@ -162,7 +141,6 @@ export default function AcademicYearManager() {
           {error}
         </p>
       )}
-
       {success && (
         <p
           role="status"
@@ -177,33 +155,35 @@ export default function AcademicYearManager() {
           <h3 className="mb-3 font-semibold text-cyan-400">
             Current Academic Year
           </h3>
-
-          <div className="grid gap-3 text-sm text-slate-300 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 text-sm text-slate-300 sm:grid-cols-2 lg:grid-cols-5">
             <div>
               <p className="text-slate-400">Academic Year</p>
               <p className="mt-1 text-lg font-bold text-white">
                 {status.year}
               </p>
             </div>
-
             <div>
               <p className="text-slate-400">Start Date</p>
               <p className="mt-1 font-semibold text-white">
                 {status.startDate}
               </p>
             </div>
-
             <div>
               <p className="text-slate-400">Timetable Lessons</p>
               <p className="mt-1 text-lg font-bold text-green-400">
                 {status.timetableCount}
               </p>
             </div>
-
             <div>
               <p className="text-slate-400">Free Period Records</p>
               <p className="mt-1 text-lg font-bold text-amber-400">
                 {status.progressCount}
+              </p>
+            </div>
+            <div>
+              <p className="text-slate-400">Archived Years</p>
+              <p className="mt-1 text-lg font-bold text-cyan-400">
+                {status.archivedYears}
               </p>
             </div>
           </div>
@@ -214,11 +194,10 @@ export default function AcademicYearManager() {
         <h3 className="text-sm font-semibold text-amber-300">
           Academic Year Rollover
         </h3>
-
         <p className="mt-2 text-sm text-slate-300">
-          This operation archives the current timetable and
-          free-period records before starting the next year.
-          It must be tested and backed up before use on school data.
+          This operation archives the current timetable and free-period records
+          before starting the next year. It must be tested and backed up before
+          use on school data.
         </p>
       </div>
 
@@ -229,36 +208,34 @@ export default function AcademicYearManager() {
             type="number"
             min={2000}
             max={2200}
-            value={newYear}
-            onChange={(event) =>
-              setNewYear(Number(event.target.value))
-            }
+            value={newYearInput}
+            onChange={(event) => {
+              setNewYearInput(event.target.value)
+              setError("")
+            }}
             disabled={loading || resetting}
-            className="mt-1 block rounded-lg border border-slate-600 bg-slate-900 p-2 text-white disabled:opacity-50"
+            className="mt-1 block w-28 rounded-lg border border-slate-600 bg-slate-900 p-2 text-white disabled:opacity-50"
           />
         </label>
-
         <label className="text-sm text-slate-300">
           New Year Starts
           <input
             type="date"
             value={startDate}
-            onChange={(event) =>
+            onChange={(event) => {
               setStartDate(event.target.value)
-            }
+              setError("")
+            }}
             disabled={loading || resetting}
             className="mt-1 block rounded-lg border border-slate-600 bg-slate-900 p-2 text-white disabled:opacity-50"
           />
         </label>
-
         <label className="text-sm text-slate-300">
           Type {expectedConfirmation}
           <input
             type="text"
             value={confirmation}
-            onChange={(event) =>
-              setConfirmation(event.target.value)
-            }
+            onChange={(event) => setConfirmation(event.target.value)}
             placeholder={expectedConfirmation}
             disabled={loading || resetting}
             className="mt-1 block rounded-lg border border-slate-600 bg-slate-900 p-2 text-white disabled:opacity-50"
@@ -270,7 +247,7 @@ export default function AcademicYearManager() {
         <p className="text-xs text-amber-300">
           {!validYear
             ? `New Year must be ${status.year + 1}.`
-            : `Start Date must be ${newYear}-01-01.`}
+            : `Start Date must be ${parsedNewYear}-01-01.`}
         </p>
       )}
 
@@ -285,7 +262,6 @@ export default function AcademicYearManager() {
             ? "Archiving Academic Year..."
             : "Archive & Start New Academic Year"}
         </button>
-
         <button
           type="button"
           onClick={() => void loadAcademicYear()}
@@ -297,8 +273,8 @@ export default function AcademicYearManager() {
       </div>
 
       <p className="text-xs text-slate-400">
-        Confirmation must match exactly. The new academic year
-        must be the following year and begin on January 1.
+        Confirmation must match exactly. The new academic year must be the
+        following year and begin on January 1.
       </p>
     </section>
   )

@@ -312,7 +312,7 @@ function Dashboard() {
           Teacher Overview
         </h2>
         <p className="mt-1 text-sm text-slate-400">
-          Teacher records from your school's Supabase database.
+          Teacher records from your school&apos;s Supabase database.
         </p>
         <div className="mt-4 grid gap-4 sm:grid-cols-3">
           {[
@@ -339,7 +339,9 @@ function Dashboard() {
       </div>
 
       <GradeClassManager />
-      <AcademicYearManager />
+      <AcademicYearManager
+        onRolloverComplete={() => setRefreshTick((value) => value + 1)}
+      />
 
       {/* Daily Absences and Relief Assignments */}
       <div className="grid gap-6 lg:grid-cols-2">
