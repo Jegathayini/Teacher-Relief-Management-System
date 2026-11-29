@@ -40,8 +40,7 @@ const navigation: {
 function App() {
   const [session, setSession] = useState<Session | null>(null)
   const [checkingSession, setCheckingSession] = useState(true)
-  const [currentPage, setCurrentPage] =
-    useState<Page>("dashboard")
+  const [currentPage, setCurrentPage] = useState<Page>("dashboard")
   const [menuOpen, setMenuOpen] = useState(false)
   const [signingOut, setSigningOut] = useState(false)
   const [signOutError, setSignOutError] = useState("")
@@ -51,27 +50,25 @@ function App() {
 
     async function loadSession() {
       const { data, error } = await supabase.auth.getSession()
-
       if (!mounted) return
-
       if (error) {
         console.error("Session check failed:", error.message)
         setSession(null)
       } else {
         setSession(data.session)
       }
-
       setCheckingSession(false)
     }
 
     void loadSession()
 
-    const { data: listener } =
-      supabase.auth.onAuthStateChange((_event, newSession) => {
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (_event, newSession) => {
         if (!mounted) return
         setSession(newSession)
         setCheckingSession(false)
-      })
+      }
+    )
 
     return () => {
       mounted = false
@@ -83,13 +80,13 @@ function App() {
     setCurrentPage(page)
     setMenuOpen(false)
     setSignOutError("")
+    window.scrollTo({ top: 0, behavior: "smooth" })
   }
 
   async function handleSignOut() {
     setSigningOut(true)
     setSignOutError("")
     const { error } = await supabase.auth.signOut()
-
     if (error) {
       setSignOutError("Sign out failed: " + error.message)
     } else {
@@ -97,7 +94,6 @@ function App() {
       setCurrentPage("dashboard")
       setMenuOpen(false)
     }
-
     setSigningOut(false)
   }
 
@@ -126,9 +122,7 @@ function App() {
     return (
       <main className="flex min-h-screen items-center justify-center bg-slate-950 text-white">
         <div className="text-center">
-          <h1 className="text-3xl font-bold text-cyan-400">
-            ReliefMS
-          </h1>
+          <h1 className="text-3xl font-bold text-cyan-400">ReliefMS</h1>
           <p className="mt-3 text-sm text-slate-400">
             Checking your session...
           </p>
@@ -143,27 +137,30 @@ function App() {
 
   return (
     <div className="min-h-screen bg-slate-950 text-white">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-cyan-500 focus:px-4 focus:py-2 focus:font-semibold focus:text-slate-950"
+      >
+        Skip to main content
+      </a>
+
       {/* Mobile header */}
       <header className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-5 py-4 lg:hidden">
         <div>
-          <h1 className="text-xl font-bold text-cyan-400">
-            ReliefMS
-          </h1>
-          <p className="text-xs text-slate-400">
-            Teacher Relief Management
-          </p>
+          <h1 className="text-xl font-bold text-cyan-400">ReliefMS</h1>
+          <p className="text-xs text-slate-400">Teacher Relief Management</p>
         </div>
-
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => { void handleSignOut() }}
+            onClick={() => {
+              void handleSignOut()
+            }}
             disabled={signingOut}
             className="rounded-lg border border-slate-700 px-3 py-2 text-xs text-slate-300 disabled:opacity-50"
           >
             Sign Out
           </button>
-
           <button
             type="button"
             onClick={() => setMenuOpen(!menuOpen)}
@@ -183,7 +180,7 @@ function App() {
             ${menuOpen ? "block" : "hidden"}
             w-full border-b border-slate-800 bg-slate-900
             lg:sticky lg:top-0 lg:block lg:h-screen lg:w-64
-            lg:shrink-0 lg:border-b-0 lg:border-r
+            lg:shrink-0 lg:overflow-y-auto lg:border-b-0 lg:border-r
           `}
         >
           <div className="hidden border-b border-slate-800 p-6 lg:block">
@@ -195,18 +192,13 @@ function App() {
             </p>
           </div>
 
-          <nav
-            aria-label="Main navigation"
-            className="space-y-2 p-4"
-          >
+          <nav aria-label="Main navigation" className="space-y-2 p-4">
             {navigation.map((item) => (
               <button
                 key={item.id}
                 type="button"
                 onClick={() => changePage(item.id)}
-                aria-current={
-                  currentPage === item.id ? "page" : undefined
-                }
+                aria-current={currentPage === item.id ? "page" : undefined}
                 className={`
                   flex w-full items-center gap-3 rounded-xl
                   px-4 py-3 text-left text-sm font-medium
@@ -232,8 +224,8 @@ function App() {
                 System Information
               </p>
               <p className="mt-2 text-xs leading-5 text-slate-400">
-                Daily relief assignments are managed separately
-                from permanent weekly timetables.
+                Daily relief assignments are managed separately from permanent
+                weekly timetables.
               </p>
             </div>
           </div>
@@ -245,15 +237,15 @@ function App() {
             <p className="text-sm text-slate-400">
               School Administration Portal
             </p>
-
             <div className="flex items-center gap-3">
               <span className="max-w-56 truncate text-xs text-slate-400">
                 {session.user.email}
               </span>
-
               <button
                 type="button"
-                onClick={() => { void handleSignOut() }}
+                onClick={() => {
+                  void handleSignOut()
+                }}
                 disabled={signingOut}
                 className="rounded-lg border border-slate-700 px-4 py-2 text-sm text-slate-300 hover:bg-slate-800 disabled:opacity-50"
               >
@@ -262,9 +254,12 @@ function App() {
             </div>
           </div>
 
-          <main className="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
+          <main id="main-content" className="mx-auto max-w-7xl p-4 sm:p-6 lg:p-8">
             {signOutError && (
-              <p role="alert" className="mb-4 rounded-lg border border-red-800 bg-red-950 p-3 text-sm text-red-300">
+              <p
+                role="alert"
+                className="mb-4 rounded-lg border border-red-800 bg-red-950 p-3 text-sm text-red-300"
+              >
                 {signOutError}
               </p>
             )}

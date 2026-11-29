@@ -11,16 +11,28 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:5000";
 
 // =====================================================
-// AUTHENTICATION & PAGINATION HELPERS
+// AUTHENTICATION, SCHOOL SCOPING & PAGINATION HELPERS
 // =====================================================
+
+let cachedSchoolAuth: { userId: string; schoolId: string } | null = null;
+let schoolIdPromise: Promise<{ userId: string; schoolId: string }> | null = null;
+
+supabase.auth.onAuthStateChange((event, session) => {
+  if (
+    event === "SIGNED_OUT" ||
+    !session ||
+    (cachedSchoolAuth && cachedSchoolAuth.userId !== session.user.id)
+  ) {
+    cachedSchoolAuth = null;
+    schoolIdPromise = null;
+  }
+});
 
 export async function getAuthenticatedHeaders(): Promise<HeadersInit> {
   const { data, error } = await supabase.auth.getSession();
-
   if (error || !data.session) {
     throw new Error("Please sign in to continue.");
   }
-
   return {
     Authorization: `Bearer ${data.session.access_token}`,
     "Content-Type": "application/json",
@@ -33,49 +45,83 @@ export async function authenticatedFetch(
 ): Promise<Response> {
   const authHeaders = await getAuthenticatedHeaders();
   const headers = new Headers(init.headers);
-
   new Headers(authHeaders).forEach((value, key) =>
     headers.set(key, value)
   );
-
   return fetch(input, { ...init, headers });
 }
 
 async function getAdminSchoolId(): Promise<string> {
-  const { data: userData, error: authError } =
-    await supabase.auth.getUser();
+  const { data: sessionData } = await supabase.auth.getSession();
+  const sessionUserId = sessionData.session?.user?.id;
 
-  if (authError || !userData.user) {
-    throw new Error("Please sign in to continue.");
+  if (
+    cachedSchoolAuth &&
+    sessionUserId &&
+    cachedSchoolAuth.userId === sessionUserId
+  ) {
+    return cachedSchoolAuth.schoolId;
   }
 
-  const { data, error } = await supabase
-    .from("school_admins")
-    .select("school_id")
-    .eq("user_id", userData.user.id);
-
-  if (error) throw new Error(error.message);
-
-  if (!data || data.length !== 1) {
-    throw new Error(
-      "Your account must be assigned to exactly one school."
-    );
+  if (schoolIdPromise) {
+    const resolved = await schoolIdPromise;
+    if (!sessionUserId || resolved.userId === sessionUserId) {
+      return resolved.schoolId;
+    }
   }
 
-  return data[0].school_id;
+  schoolIdPromise = (async () => {
+    const { data: userData, error: authError } =
+      await supabase.auth.getUser();
+
+    if (authError || !userData.user) {
+      cachedSchoolAuth = null;
+      throw new Error("Please sign in to continue.");
+    }
+
+    const { data, error } = await supabase
+      .from("school_admins")
+      .select("school_id")
+      .eq("user_id", userData.user.id);
+
+    if (error) throw new Error(error.message);
+    if (!data || data.length !== 1) {
+      throw new Error(
+        "Your account must be assigned to exactly one school."
+      );
+    }
+
+    const result = {
+      userId: userData.user.id,
+      schoolId: data[0].school_id,
+    };
+    cachedSchoolAuth = result;
+    return result;
+  })();
+
+  try {
+    const resolved = await schoolIdPromise;
+    return resolved.schoolId;
+  } finally {
+    schoolIdPromise = null;
+  }
 }
 
 async function fetchAllPages<T>(
   fetchPage: (
     from: number,
     to: number
-  ) => PromiseLike<{ data: T[] | null; error: { message: string } | null }>,
+  ) => PromiseLike<{ data: T[] | null; error: { message: string; code?: string } | null }>,
   pageSize = 1000
 ): Promise<T[]> {
   const rows: T[] = [];
   for (let from = 0; ; from += pageSize) {
     const { data, error } = await fetchPage(from, from + pageSize - 1);
-    if (error) throw new Error(error.message);
+    if (error) {
+      const err = new Error(error.message) as Error & { code?: string };
+      err.code = error.code;
+      throw err;
+    }
     const batch = data ?? [];
     rows.push(...batch);
     if (batch.length < pageSize) break;
@@ -112,12 +158,34 @@ export async function checkBackendHealth(): Promise<HealthResponse> {
   const { data, error } = await supabase.auth.getUser();
   if (error || !data.user) throw new Error("Please sign in to continue.");
   await getAdminSchoolId();
-  return { status: "ok", message: "Supabase connection and school access verified." };
+  return {
+    status: "ok",
+    message: "Supabase connection and school access verified.",
+  };
 }
 
 // =====================================================
 // TEACHER MANAGEMENT - SUPABASE
 // =====================================================
+
+function normalizeSubjectsInput(subjects: string[]): string[] {
+  const seen = new Set<string>();
+  const clean: string[] = [];
+
+  for (const raw of subjects) {
+    for (const part of raw.split(",")) {
+      const trimmed = part.trim();
+      if (!trimmed) continue;
+      const key = trimmed.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        clean.push(trimmed);
+      }
+    }
+  }
+
+  return clean;
+}
 
 function mapCloudTeacher(row: {
   id: string;
@@ -144,7 +212,6 @@ export async function fetchTeachers(): Promise<Teacher[]> {
 
 export async function fetchCloudTeachers(): Promise<Teacher[]> {
   const schoolId = await getAdminSchoolId();
-
   const rows = await fetchAllPages((from, to) =>
     supabase
       .from("teachers")
@@ -154,7 +221,6 @@ export async function fetchCloudTeachers(): Promise<Teacher[]> {
       .order("id")
       .range(from, to)
   );
-
   return rows.map(mapCloudTeacher);
 }
 
@@ -163,12 +229,11 @@ export async function createCloudTeacher(
   subjects: string[]
 ): Promise<Teacher> {
   const schoolId = await getAdminSchoolId();
-
   if (!name.trim()) {
     throw new Error("Teacher name is required.");
   }
 
-  const cleanSubjects = subjects.map((s) => s.trim()).filter(Boolean);
+  const cleanSubjects = normalizeSubjectsInput(subjects);
   if (cleanSubjects.length === 0) {
     throw new Error("At least one subject is required.");
   }
@@ -186,7 +251,6 @@ export async function createCloudTeacher(
     .single();
 
   if (error) throw new Error(error.message);
-
   return mapCloudTeacher(data);
 }
 
@@ -196,12 +260,11 @@ export async function updateCloudTeacher(
   subjects: string[]
 ): Promise<Teacher> {
   const schoolId = await getAdminSchoolId();
-
   if (!name.trim()) {
     throw new Error("Teacher name is required.");
   }
 
-  const cleanSubjects = subjects.map((s) => s.trim()).filter(Boolean);
+  const cleanSubjects = normalizeSubjectsInput(subjects);
   if (cleanSubjects.length === 0) {
     throw new Error("At least one subject is required.");
   }
@@ -219,7 +282,6 @@ export async function updateCloudTeacher(
 
   if (error) throw new Error(error.message);
   if (!data) throw new Error("Teacher not found or access denied.");
-
   return mapCloudTeacher(data);
 }
 
@@ -228,7 +290,6 @@ export async function updateCloudTeacherStatus(
   active: boolean
 ): Promise<Teacher> {
   const schoolId = await getAdminSchoolId();
-
   const { data, error } = await supabase
     .from("teachers")
     .update({ active: active ? 1 : 0 })
@@ -239,15 +300,11 @@ export async function updateCloudTeacherStatus(
 
   if (error) throw new Error(error.message);
   if (!data) throw new Error("Teacher not found or access denied.");
-
   return mapCloudTeacher(data);
 }
 
-export async function deleteCloudTeacher(
-  teacherId: string
-): Promise<void> {
+export async function deleteCloudTeacher(teacherId: string): Promise<void> {
   const schoolId = await getAdminSchoolId();
-
   const { data, error } = await supabase
     .from("teachers")
     .delete()
@@ -255,8 +312,14 @@ export async function deleteCloudTeacher(
     .eq("school_id", schoolId)
     .select("id");
 
-  if (error) throw new Error(error.message);
-
+  if (error) {
+    if (error.code === "23503") {
+      throw new Error(
+        "Cannot delete this teacher because they have timetable, absence, or relief records. Deactivate them instead to preserve history."
+      );
+    }
+    throw new Error(error.message);
+  }
   if (!data?.length) {
     throw new Error("Teacher not found or access denied.");
   }
@@ -303,32 +366,34 @@ export async function fetchTeacherUnavailabilities(): Promise<
   TeacherUnavailability[]
 > {
   const schoolId = await getAdminSchoolId();
-
-  const { data, error } = await supabase
-    .from("teacher_unavailability")
-    .select("id, teacher_id, scope, date, day, periods, reason")
-    .eq("school_id", schoolId)
-    .order("date", { ascending: false, nullsFirst: false })
-    .order("day", { ascending: true, nullsFirst: false });
-
-  if (error) {
-    if (isMissingUnavailabilityTableError(error)) {
+  try {
+    const rows = await fetchAllPages<UnavailabilityRow>((from, to) =>
+      supabase
+        .from("teacher_unavailability")
+        .select("id, teacher_id, scope, date, day, periods, reason")
+        .eq("school_id", schoolId)
+        .order("date", { ascending: false, nullsFirst: false })
+        .order("day", { ascending: true, nullsFirst: false })
+        .order("id")
+        .range(from, to)
+    );
+    return rows.map(mapUnavailability);
+  } catch (err) {
+    const typedErr = err as { code?: string; message: string };
+    if (isMissingUnavailabilityTableError(typedErr)) {
       console.warn(
         "teacher_unavailability table not found; run the latest SQL migration to enable period-level unavailability."
       );
       return [];
     }
-    throw new Error(`Failed to load teacher unavailability: ${error.message}`);
+    throw new Error(`Failed to load teacher unavailability: ${typedErr.message}`);
   }
-
-  return ((data ?? []) as UnavailabilityRow[]).map(mapUnavailability);
 }
 
 export async function createTeacherUnavailability(
   input: Omit<TeacherUnavailability, "id">
 ): Promise<TeacherUnavailability> {
   const schoolId = await getAdminSchoolId();
-
   if (!input.teacherId) {
     throw new Error("Please select a teacher.");
   }
@@ -373,7 +438,6 @@ export async function createTeacherUnavailability(
 
 export async function deleteTeacherUnavailability(id: string): Promise<void> {
   const schoolId = await getAdminSchoolId();
-
   const { data, error } = await supabase
     .from("teacher_unavailability")
     .delete()
@@ -384,7 +448,6 @@ export async function deleteTeacherUnavailability(id: string): Promise<void> {
   if (error) {
     throw new Error(`Failed to remove unavailability: ${error.message}`);
   }
-
   if (!data?.length) {
     throw new Error("Unavailability record not found or access denied.");
   }
@@ -429,38 +492,32 @@ export type SchoolConfiguration = {
 
 export async function fetchCloudConfiguration(): Promise<CloudSchoolConfiguration> {
   const schoolId = await getAdminSchoolId();
-
-  const [gradesResult, classesResult] = await Promise.all([
-    supabase
-      .from("grades")
-      .select("id, name")
-      .eq("school_id", schoolId)
-      .order("name"),
-
-    supabase
-      .from("school_classes")
-      .select("id, grade_id, section")
-      .eq("school_id", schoolId)
-      .order("section"),
+  const [grades, classes] = await Promise.all([
+    fetchAllPages<CloudGrade>((from, to) =>
+      supabase
+        .from("grades")
+        .select("id, name")
+        .eq("school_id", schoolId)
+        .order("name")
+        .order("id")
+        .range(from, to)
+    ),
+    fetchAllPages<CloudSchoolClass>((from, to) =>
+      supabase
+        .from("school_classes")
+        .select("id, grade_id, section")
+        .eq("school_id", schoolId)
+        .order("section")
+        .order("id")
+        .range(from, to)
+    ),
   ]);
 
-  if (gradesResult.error) {
-    throw new Error(gradesResult.error.message);
-  }
-
-  if (classesResult.error) {
-    throw new Error(classesResult.error.message);
-  }
-
-  return {
-    grades: gradesResult.data ?? [],
-    classes: classesResult.data ?? [],
-  };
+  return { grades, classes };
 }
 
 export async function fetchSchoolConfiguration(): Promise<SchoolConfiguration> {
   const configuration = await fetchCloudConfiguration();
-
   return {
     grades: configuration.grades,
     classes: configuration.classes.map((c) => ({
@@ -476,7 +533,6 @@ export async function fetchSchoolConfiguration(): Promise<SchoolConfiguration> {
 
 export async function createCloudGrade(name: string): Promise<CloudGrade> {
   const schoolId = await getAdminSchoolId();
-
   if (!name.trim()) {
     throw new Error("Grade name is required.");
   }
@@ -492,7 +548,6 @@ export async function createCloudGrade(name: string): Promise<CloudGrade> {
     .single();
 
   if (error) throw new Error(error.message);
-
   return data;
 }
 
@@ -503,7 +558,6 @@ export async function createCloudClass(
   section: string
 ): Promise<CloudSchoolClass> {
   const schoolId = await getAdminSchoolId();
-
   if (!section.trim()) {
     throw new Error("Class section is required.");
   }
@@ -516,7 +570,6 @@ export async function createCloudClass(
     .maybeSingle();
 
   if (gradeError) throw new Error(gradeError.message);
-
   if (!grade) {
     throw new Error("Grade not found in your school.");
   }
@@ -533,7 +586,6 @@ export async function createCloudClass(
     .single();
 
   if (error) throw new Error(error.message);
-
   return data;
 }
 
@@ -542,12 +594,9 @@ export async function createSchoolClass(
   section: string
 ): Promise<SchoolClass> {
   const result = await createCloudClass(gradeId, section);
-
   const configuration = await fetchCloudConfiguration();
-
   const gradeName =
     configuration.grades.find((g) => g.id === gradeId)?.name ?? "Grade";
-
   return {
     id: result.id,
     gradeId: result.grade_id,
@@ -560,7 +609,6 @@ export async function deleteCloudClass(
   classId: string
 ): Promise<{ message: string }> {
   const schoolId = await getAdminSchoolId();
-
   const { data, error } = await supabase
     .from("school_classes")
     .delete()
@@ -569,11 +617,9 @@ export async function deleteCloudClass(
     .select("id");
 
   if (error) throw new Error(error.message);
-
   if (!data?.length) {
     throw new Error("Class not found or access denied.");
   }
-
   return { message: "Class deleted successfully." };
 }
 
@@ -583,7 +629,6 @@ export async function deleteCloudGrade(
   gradeId: string
 ): Promise<{ message: string }> {
   const schoolId = await getAdminSchoolId();
-
   const { count, error: countError } = await supabase
     .from("school_classes")
     .select("id", { count: "exact", head: true })
@@ -591,7 +636,6 @@ export async function deleteCloudGrade(
     .eq("grade_id", gradeId);
 
   if (countError) throw new Error(countError.message);
-
   if ((count ?? 0) > 0) {
     throw new Error(
       "Cannot delete this grade while it contains classes."
@@ -606,11 +650,9 @@ export async function deleteCloudGrade(
     .select("id");
 
   if (error) throw new Error(error.message);
-
   if (!data?.length) {
     throw new Error("Grade not found or access denied.");
   }
-
   return { message: "Grade deleted successfully." };
 }
 
@@ -657,16 +699,24 @@ export async function createTimetable(
 ): Promise<TimetableEntry> {
   const { data, error } = await supabase.rpc("create_school_timetable", {
     p_teacher_id: entry.teacherId,
-    p_class_name: entry.className,
-    p_subject: entry.subject,
+    p_class_name: entry.className.trim(),
+    p_subject: entry.subject.trim(),
     p_day: entry.day,
     p_period: entry.period,
   });
-  return requireResult(
-    data as TimetableEntry | null,
+  const raw = requireResult<Record<string, unknown>>(
+    data as Record<string, unknown> | null,
     error,
     "Failed to create timetable"
   );
+  return {
+    id: String(raw.id),
+    teacherId: String(raw.teacherId ?? raw.teacher_id ?? entry.teacherId),
+    className: String(raw.className ?? raw.class_name ?? entry.className),
+    subject: String(raw.subject ?? entry.subject),
+    day: String(raw.day ?? entry.day),
+    period: Number(raw.period ?? entry.period),
+  };
 }
 
 export async function deleteTimetable(id: string): Promise<void> {
@@ -703,20 +753,25 @@ export async function fetchTimetableProgress(
   teacherId: string
 ): Promise<TimetableProgress[]> {
   const schoolId = await getAdminSchoolId();
-  const { data, error } = await supabase
-    .from("timetable_progress")
-    .select("day, period, status")
-    .eq("school_id", schoolId)
-    .eq("teacher_id", teacherId)
-    .order("day")
-    .order("period");
-  if (error) throw new Error(error.message);
-  return (data ?? []) as TimetableProgress[];
+  const rows = await fetchAllPages<TimetableProgress>((from, to) =>
+    supabase
+      .from("timetable_progress")
+      .select("day, period, status")
+      .eq("school_id", schoolId)
+      .eq("teacher_id", teacherId)
+      .order("day")
+      .order("period")
+      .range(from, to)
+  );
+  return rows;
 }
+
+// =====================================================
+// ABSENCES - SUPABASE
+// =====================================================
 
 export async function fetchAbsences(): Promise<Absence[]> {
   const schoolId = await getAdminSchoolId();
-
   const rows = await fetchAllPages((from, to) =>
     supabase
       .from("absences")
@@ -726,7 +781,26 @@ export async function fetchAbsences(): Promise<Absence[]> {
       .order("id")
       .range(from, to)
   );
+  return rows.map((row) => ({
+    id: row.id,
+    teacherId: row.teacher_id,
+    date: row.date,
+    reason: row.reason ?? "",
+    absentPeriods: row.absent_periods ?? [1, 2, 3, 4, 5, 6, 7, 8],
+  }));
+}
 
+export async function fetchAbsencesByDate(date: string): Promise<Absence[]> {
+  const schoolId = await getAdminSchoolId();
+  const rows = await fetchAllPages((from, to) =>
+    supabase
+      .from("absences")
+      .select("id, teacher_id, date, reason, absent_periods")
+      .eq("school_id", schoolId)
+      .eq("date", date)
+      .order("id")
+      .range(from, to)
+  );
   return rows.map((row) => ({
     id: row.id,
     teacherId: row.teacher_id,
@@ -749,17 +823,20 @@ export async function createAbsence(
   if (error) {
     throw new Error(`Failed to create absence: ${error.message}`);
   }
-
   if (!data) {
     throw new Error("No absence record returned from Supabase.");
   }
 
+  const raw = data as Record<string, unknown>;
   return {
-    id: data.id,
-    teacherId: data.teacherId,
-    date: data.date,
-    reason: data.reason ?? "",
-    absentPeriods: data.absentPeriods ?? absence.absentPeriods,
+    id: String(raw.id),
+    teacherId: String(raw.teacherId ?? raw.teacher_id ?? absence.teacherId),
+    date: String(raw.date ?? absence.date),
+    reason: String(raw.reason ?? ""),
+    absentPeriods:
+      (raw.absentPeriods as number[] | undefined) ??
+      (raw.absent_periods as number[] | undefined) ??
+      absence.absentPeriods,
   };
 }
 
@@ -800,22 +877,63 @@ export async function fetchReliefAssignments(): Promise<ReliefAssignment[]> {
   }));
 }
 
+export async function fetchReliefAssignmentsByDate(
+  date: string
+): Promise<ReliefAssignment[]> {
+  const schoolId = await getAdminSchoolId();
+  const rows = await fetchAllPages((from, to) =>
+    supabase
+      .from("relief_assignments")
+      .select(
+        "id, date, period, class_name, absent_teacher_id, relief_teacher_id, subject"
+      )
+      .eq("school_id", schoolId)
+      .eq("date", date)
+      .order("period")
+      .order("class_name")
+      .order("id")
+      .range(from, to)
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    date: r.date,
+    period: r.period,
+    className: r.class_name,
+    absentTeacherId: r.absent_teacher_id,
+    reliefTeacherId: r.relief_teacher_id,
+    subject: r.subject,
+  }));
+}
+
 export async function createReliefAssignment(
   assignment: Omit<ReliefAssignment, "id">
 ): Promise<ReliefAssignment> {
   const { data, error } = await supabase.rpc("create_relief_assignment", {
     p_date: assignment.date,
     p_period: assignment.period,
-    p_class_name: assignment.className,
+    p_class_name: assignment.className.trim(),
     p_absent_teacher_id: assignment.absentTeacherId,
     p_relief_teacher_id: assignment.reliefTeacherId,
-    p_subject: assignment.subject,
+    p_subject: assignment.subject.trim(),
   });
-  return requireResult(
-    data as ReliefAssignment | null,
+  const raw = requireResult<Record<string, unknown>>(
+    data as Record<string, unknown> | null,
     error,
     "Failed to create relief assignment"
   );
+  return {
+    id: String(raw.id),
+    date: String(raw.date ?? assignment.date),
+    period: Number(raw.period ?? assignment.period),
+    className: String(raw.className ?? raw.class_name ?? assignment.className),
+    absentTeacherId: String(
+      raw.absentTeacherId ?? raw.absent_teacher_id ?? assignment.absentTeacherId
+    ),
+    reliefTeacherId: String(
+      raw.reliefTeacherId ?? raw.relief_teacher_id ?? assignment.reliefTeacherId
+    ),
+    subject: String(raw.subject ?? assignment.subject),
+  };
 }
 
 export async function deleteReliefAssignment(
@@ -861,10 +979,12 @@ export async function fetchCloudAcademicYear(): Promise<AcademicYearStatus> {
       .eq("school_id", schoolId)
       .order("academic_year")
       .range(from, from + pageSize - 1);
+
     if (archiveError) throw new Error(archiveError.message);
     for (const item of archives ?? []) archivedYears.add(item.academic_year);
     if ((archives?.length ?? 0) < pageSize) break;
   }
+
   return { ...status, archivedYears: archivedYears.size };
 }
 
@@ -909,12 +1029,19 @@ export async function fetchSchoolReliefCounts(): Promise<
 > {
   const { data, error } = await supabase.rpc("get_school_relief_counts");
   if (error) throw new Error(error.message);
+
   const counts: Record<string, number> = {};
   for (const row of (data ?? []) as Array<{
-    teacherId: string;
-    totalReliefs: number;
+    teacherId?: string;
+    teacher_id?: string;
+    totalReliefs?: number;
+    total_reliefs?: number;
   }>) {
-    counts[row.teacherId] = Number(row.totalReliefs);
+    const id = row.teacherId ?? row.teacher_id;
+    const total = row.totalReliefs ?? row.total_reliefs ?? 0;
+    if (id) {
+      counts[id] = Number(total);
+    }
   }
   return counts;
 }
@@ -931,7 +1058,6 @@ export async function replaceReliefAssignment(
   if (error) {
     throw new Error(`Failed to replace relief teacher: ${error.message}`);
   }
-
   if (data === null || data === undefined) {
     throw new Error("Supabase did not confirm the relief replacement.");
   }

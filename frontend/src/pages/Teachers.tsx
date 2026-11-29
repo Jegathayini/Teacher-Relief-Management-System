@@ -14,8 +14,13 @@ import {
   fetchTeacherUnavailabilities,
   createTeacherUnavailability,
   deleteTeacherUnavailability,
+  fetchReliefAssignments,
 } from "../services/api"
-import { isValidIsoDate } from "../utils/reliefEngine"
+import {
+  getDayName,
+  isValidIsoDate,
+  normalizeSlotText,
+} from "../utils/reliefEngine"
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 const ALL_PERIODS = [1, 2, 3, 4, 5, 6, 7, 8]
@@ -27,22 +32,35 @@ function getToday(): string {
   ).padStart(2, "0")}`
 }
 
+function deduplicateSubjects(raw: string): string[] {
+  const seen = new Set<string>()
+  const result: string[] = []
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim()
+    if (!trimmed) continue
+    const key = trimmed.toLowerCase()
+    if (!seen.has(key)) {
+      seen.add(key)
+      result.push(trimmed)
+    }
+  }
+  return result
+}
+
 function Teachers() {
   const [teachers, setTeachers] = useState<Teacher[]>([])
   const [unavailabilities, setUnavailabilities] = useState<
     TeacherUnavailability[]
   >([])
-
+  const [teacherSearch, setTeacherSearch] = useState("")
   const [name, setName] = useState("")
   const [subjects, setSubjects] = useState("")
   const [editingId, setEditingId] = useState<string | null>(null)
-
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
   const [databaseStatus, setDatabaseStatus] = useState(
     "Checking Supabase connection..."
   )
-
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -61,27 +79,43 @@ function Teachers() {
     null
   )
 
+  async function refreshAll() {
+    setLoading(true)
+    try {
+      const [teacherData, unavailabilityData] = await Promise.all([
+        fetchCloudTeachers(),
+        fetchTeacherUnavailabilities(),
+      ])
+      setTeachers(teacherData)
+      setUnavailabilities(unavailabilityData)
+      setDatabaseStatus("Connected to Supabase")
+      setError("")
+    } catch (err) {
+      setDatabaseStatus("Supabase connection failed")
+      setError(
+        err instanceof Error ? err.message : "Unable to load teachers."
+      )
+    } finally {
+      setLoading(false)
+    }
+  }
+
   useEffect(() => {
     let mounted = true
-
     async function loadTeachers() {
       try {
         const [teacherData, unavailabilityData] = await Promise.all([
           fetchCloudTeachers(),
           fetchTeacherUnavailabilities(),
         ])
-
         if (!mounted) return
-
         setTeachers(teacherData)
         setUnavailabilities(unavailabilityData)
         setDatabaseStatus("Connected to Supabase")
         setError("")
       } catch (err) {
         console.error("Failed to load cloud teachers:", err)
-
         if (!mounted) return
-
         setDatabaseStatus("Supabase connection failed")
         setError(
           err instanceof Error ? err.message : "Unable to load teachers."
@@ -90,9 +124,7 @@ function Teachers() {
         if (mounted) setLoading(false)
       }
     }
-
     void loadTeachers()
-
     return () => {
       mounted = false
     }
@@ -110,7 +142,6 @@ function Teachers() {
     setSubjects(teacher.subjects.join(", "))
     setError("")
     setSuccess("")
-
     window.scrollTo({
       top: 0,
       behavior: "smooth",
@@ -133,38 +164,25 @@ function Teachers() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-
     if (saving || loading) return
-
     setError("")
     setSuccess("")
 
     const cleanName = name.trim()
-
-    const subjectList = [
-      ...new Set(
-        subjects
-          .split(",")
-          .map((subject) => subject.trim())
-          .filter(Boolean)
-      ),
-    ]
+    const subjectList = deduplicateSubjects(subjects)
 
     if (!cleanName || subjectList.length === 0) {
       setError("Enter a teacher name and at least one subject.")
       return
     }
-
     if (databaseStatus !== "Connected to Supabase") {
       setError("Supabase is unavailable. Check your connection and reload.")
       return
     }
 
     setSaving(true)
-
     try {
       const wasEditing = editingId !== null
-
       if (editingId) {
         await updateCloudTeacher(editingId, cleanName, subjectList)
       } else {
@@ -172,7 +190,6 @@ function Teachers() {
       }
 
       resetForm()
-
       setSuccess(
         wasEditing
           ? "Teacher updated successfully in Supabase!"
@@ -202,14 +219,12 @@ function Teachers() {
 
   async function handleStatusChange(teacher: Teacher) {
     if (saving || loading || databaseStatus !== "Connected to Supabase") return
-
     const newStatus = !teacher.active
     if (!newStatus && !window.confirm(`Deactivate ${teacher.name}?`)) return
 
     setSaving(true)
     setError("")
     setSuccess("")
-
     try {
       const updatedTeacher = await updateCloudTeacherStatus(
         teacher.id,
@@ -234,7 +249,6 @@ function Teachers() {
 
   async function handleDelete(teacher: Teacher) {
     if (saving || loading || databaseStatus !== "Connected to Supabase") return
-
     if (
       !window.confirm(
         `Permanently delete ${teacher.name}? This cannot be undone.`
@@ -246,24 +260,20 @@ function Teachers() {
     setSaving(true)
     setError("")
     setSuccess("")
-
     try {
       await deleteCloudTeacher(teacher.id)
-
       setTeachers((previous) =>
         previous.filter((item) => item.id !== teacher.id)
       )
       setUnavailabilities((previous) =>
         previous.filter((item) => item.teacherId !== teacher.id)
       )
-
       if (editingId === teacher.id) {
         resetForm()
       }
       if (unavailTeacherId === teacher.id) {
         setUnavailTeacherId("")
       }
-
       setSuccess(`${teacher.name} deleted successfully!`)
     } catch (err) {
       setError(
@@ -276,9 +286,7 @@ function Teachers() {
 
   async function handleCreateUnavailability(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-
     if (savingUnavail || loading) return
-
     setUnavailError("")
     setUnavailSuccess("")
 
@@ -286,30 +294,76 @@ function Teachers() {
       setUnavailError("Supabase is unavailable. Check your connection and reload.")
       return
     }
-
     if (!unavailTeacherId) {
       setUnavailError("Please select a teacher.")
       return
     }
-
     if (unavailScope === "date" && !isValidIsoDate(unavailDate)) {
       setUnavailError("Please enter a valid date.")
       return
     }
-
     if (unavailScope === "weekly" && !DAYS.includes(unavailDay)) {
       setUnavailError("Please select a valid weekday.")
       return
     }
-
     if (unavailPeriods.length === 0) {
       setUnavailError("Select at least one unavailable period.")
       return
     }
 
-    setSavingUnavail(true)
+    const overlappingRule = unavailabilities.find(
+      (item) =>
+        item.teacherId === unavailTeacherId &&
+        item.scope === unavailScope &&
+        (unavailScope === "date"
+          ? (item.date ?? "").trim() === unavailDate.trim()
+          : normalizeSlotText(item.day) === normalizeSlotText(unavailDay)) &&
+        item.periods.some((period) => unavailPeriods.includes(period))
+    )
+    if (overlappingRule) {
+      const overlapList = overlappingRule.periods
+        .filter((period) => unavailPeriods.includes(period))
+        .map((period) => `P${period}`)
+        .join(", ")
+      setUnavailError(
+        `An unavailability rule already covers ${overlapList} for this teacher on that schedule.`
+      )
+      return
+    }
 
+    setSavingUnavail(true)
     try {
+      const existingAssignments = await fetchReliefAssignments()
+      const impactedReliefs = existingAssignments.filter((assignment) => {
+        if (
+          assignment.reliefTeacherId !== unavailTeacherId ||
+          !unavailPeriods.includes(assignment.period)
+        ) {
+          return false
+        }
+        if (unavailScope === "date") {
+          return assignment.date.trim() === unavailDate.trim()
+        }
+        return (
+          normalizeSlotText(getDayName(assignment.date)) ===
+          normalizeSlotText(unavailDay)
+        )
+      })
+
+      if (impactedReliefs.length > 0) {
+        const preview = impactedReliefs
+          .slice(0, 4)
+          .map(
+            (item) => `${item.date} P${item.period} (${item.className})`
+          )
+          .join(", ")
+        const approved = window.confirm(
+          `${getTeacherName(unavailTeacherId)} currently has ${impactedReliefs.length} existing relief assignment(s) overlapping these periods (${preview}).\n\n` +
+            "Saving this unavailability will flag them for replacement in Relief Assignments. Continue?"
+        )
+        if (!approved) return
+      }
+
       const created = await createTeacherUnavailability({
         teacherId: unavailTeacherId,
         scope: unavailScope,
@@ -323,7 +377,9 @@ function Teachers() {
       setUnavailPeriods([])
       setUnavailReason("")
       setUnavailSuccess(
-        `Period-level unavailability saved for ${getTeacherName(created.teacherId)}.`
+        impactedReliefs.length > 0
+          ? `Unavailability saved. ${impactedReliefs.length} existing relief assignment(s) now require replacement.`
+          : `Period-level unavailability saved for ${getTeacherName(created.teacherId)}.`
       )
     } catch (err) {
       setUnavailError(
@@ -338,7 +394,6 @@ function Teachers() {
 
   async function handleDeleteUnavailability(record: TeacherUnavailability) {
     if (deletingUnavailId || savingUnavail) return
-
     if (
       !window.confirm(
         `Remove unavailable periods (${record.periods.join(", ")}) for ${getTeacherName(record.teacherId)}?`
@@ -350,7 +405,6 @@ function Teachers() {
     setDeletingUnavailId(record.id)
     setUnavailError("")
     setUnavailSuccess("")
-
     try {
       await deleteTeacherUnavailability(record.id)
       setUnavailabilities((previous) =>
@@ -370,33 +424,48 @@ function Teachers() {
 
   const connected = databaseStatus === "Connected to Supabase"
   const activeTeachers = teachers.filter((teacher) => teacher.active)
+  const searchQuery = teacherSearch.trim().toLowerCase()
+  const filteredTeachers = teachers.filter((teacher) =>
+    `${teacher.name} ${teacher.subjects.join(" ")}`
+      .toLowerCase()
+      .includes(searchQuery)
+  )
 
   return (
     <section className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-cyan-400">
-          Teacher Management
-        </h1>
-
-        <p className="mt-1 text-slate-400">
-          Add and update teachers, and configure period-level unavailability in
-          your school's cloud database.
-        </p>
-
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <span
-            role="status"
-            className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-cyan-400"
-          >
-            {databaseStatus}
-          </span>
-
-          {connected && (
-            <span className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-slate-300">
-              Teachers in Supabase: {teachers.length}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-cyan-400">
+            Teacher Management
+          </h1>
+          <p className="mt-1 text-slate-400">
+            Add and update teachers, and configure period-level unavailability in
+            your school&apos;s cloud database.
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <span
+              role="status"
+              className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-cyan-400"
+            >
+              {databaseStatus}
             </span>
-          )}
+            {connected && (
+              <span className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-slate-300">
+                Teachers in Supabase: {teachers.length}
+              </span>
+            )}
+          </div>
         </div>
+        <button
+          type="button"
+          disabled={loading || saving}
+          onClick={() => {
+            void refreshAll()
+          }}
+          className="rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+        >
+          Refresh Data
+        </button>
       </div>
 
       <form
@@ -416,7 +485,6 @@ function Teachers() {
           >
             Teacher Name
           </label>
-
           <input
             id="teacher-name"
             type="text"
@@ -435,7 +503,6 @@ function Teachers() {
           >
             Subjects
           </label>
-
           <input
             id="teacher-subjects"
             type="text"
@@ -445,7 +512,6 @@ function Teachers() {
             required
             className="w-full rounded-lg bg-slate-700 p-3 text-white outline-none focus:ring-2 focus:ring-cyan-500"
           />
-
           <p className="mt-1 text-xs text-slate-400">
             Separate multiple subjects using commas.
           </p>
@@ -456,7 +522,6 @@ function Teachers() {
             {error}
           </p>
         )}
-
         {success && (
           <p role="status" className="text-sm text-green-400">
             {success}
@@ -599,29 +664,29 @@ function Teachers() {
               <div className="flex flex-wrap gap-2 text-xs">
                 <button
                   type="button"
-                  onClick={() => setUnavailPeriods([1, 2, 3, 4])}
-                  className="rounded border border-slate-600 px-2 py-1 text-slate-300 hover:bg-slate-700"
+                  onClick={() => setUnavailPeriods([...ALL_PERIODS])}
+                  className="rounded border border-slate-600 bg-slate-700 px-2.5 py-1 text-slate-200 hover:border-cyan-400"
                 >
-                  First Half (1–4)
+                  All Periods
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setUnavailPeriods([1, 2, 3, 4])}
+                  className="rounded border border-slate-600 bg-slate-700 px-2.5 py-1 text-slate-200 hover:border-cyan-400"
+                >
+                  P1–P4
                 </button>
                 <button
                   type="button"
                   onClick={() => setUnavailPeriods([5, 6, 7, 8])}
-                  className="rounded border border-slate-600 px-2 py-1 text-slate-300 hover:bg-slate-700"
+                  className="rounded border border-slate-600 bg-slate-700 px-2.5 py-1 text-slate-200 hover:border-cyan-400"
                 >
-                  Second Half (5–8)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setUnavailPeriods([...ALL_PERIODS])}
-                  className="rounded border border-slate-600 px-2 py-1 text-slate-300 hover:bg-slate-700"
-                >
-                  All (1–8)
+                  P5–P8
                 </button>
                 <button
                   type="button"
                   onClick={() => setUnavailPeriods([])}
-                  className="rounded border border-slate-600 px-2 py-1 text-slate-300 hover:bg-slate-700"
+                  className="rounded border border-slate-600 bg-slate-700 px-2.5 py-1 text-slate-200 hover:border-amber-400"
                 >
                   Clear
                 </button>
@@ -676,7 +741,6 @@ function Teachers() {
               {unavailError}
             </p>
           )}
-
           {unavailSuccess && (
             <p role="status" className="text-sm text-green-400">
               {unavailSuccess}
@@ -696,7 +760,6 @@ function Teachers() {
           <h3 className="mb-3 text-sm font-semibold text-slate-300">
             Recorded Period-Level Unavailability ({unavailabilities.length})
           </h3>
-
           {unavailabilities.length === 0 ? (
             <p className="rounded-lg bg-slate-700/60 p-4 text-sm text-slate-400">
               No period-level unavailability rules recorded.
@@ -722,7 +785,6 @@ function Teachers() {
                       {record.reason ? ` — ${record.reason}` : ""}
                     </p>
                   </div>
-
                   <button
                     type="button"
                     disabled={
@@ -735,9 +797,7 @@ function Teachers() {
                     }}
                     className="rounded-lg bg-red-600 px-3 py-2 text-xs font-medium text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-50"
                   >
-                    {deletingUnavailId === record.id
-                      ? "Removing..."
-                      : "Remove"}
+                    {deletingUnavailId === record.id ? "Removing..." : "Remove"}
                   </button>
                 </div>
               ))}
@@ -746,26 +806,37 @@ function Teachers() {
         </div>
       </div>
 
+      {/* Teacher List */}
       <div className="rounded-xl bg-slate-800 p-6">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-lg font-semibold text-white">Teacher List</h2>
-
           <span className="rounded-full bg-slate-700 px-3 py-1 text-sm text-cyan-300">
-            {teachers.length} Teachers
+            {filteredTeachers.length} / {teachers.length} Teachers
           </span>
         </div>
 
-        {teachers.length === 0 ? (
+        <input
+          type="search"
+          value={teacherSearch}
+          onChange={(event) => setTeacherSearch(event.target.value)}
+          placeholder="Search teachers by name or subject..."
+          aria-label="Search teachers"
+          className="mb-4 w-full rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm text-white outline-none focus:border-cyan-400"
+        />
+
+        {filteredTeachers.length === 0 ? (
           <p className="rounded-lg bg-slate-700 p-5 text-slate-300">
             {loading
               ? "Loading teachers..."
-              : connected
-                ? "No teachers added yet. Use the form above to add your first teacher."
-                : "Unable to display teachers until Supabase is connected."}
+              : !connected
+                ? "Unable to display teachers until Supabase is connected."
+                : teachers.length === 0
+                  ? "No teachers added yet. Use the form above to add your first teacher."
+                  : "No teachers match your search."}
           </p>
         ) : (
           <div className="space-y-3">
-            {teachers.map((teacher) => {
+            {filteredTeachers.map((teacher) => {
               const teacherUnavailCount = unavailabilities.filter(
                 (item) => item.teacherId === teacher.id
               ).length
@@ -778,11 +849,9 @@ function Teachers() {
                     <h3 className="font-semibold text-white">
                       {teacher.name}
                     </h3>
-
                     <p className="mt-1 text-sm text-slate-300">
                       {teacher.subjects.join(", ")}
                     </p>
-
                     <div className="mt-2 flex flex-wrap items-center gap-3">
                       <span
                         className={
@@ -793,7 +862,6 @@ function Teachers() {
                       >
                         {teacher.active ? "Active" : "Inactive"}
                       </span>
-
                       {teacherUnavailCount > 0 && (
                         <span className="text-xs text-amber-300">
                           • {teacherUnavailCount} period unavailability rule(s)
@@ -801,7 +869,6 @@ function Teachers() {
                       )}
                     </div>
                   </div>
-
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -811,7 +878,6 @@ function Teachers() {
                     >
                       Edit
                     </button>
-
                     <button
                       type="button"
                       disabled={saving || !connected || loading}
@@ -822,7 +888,6 @@ function Teachers() {
                     >
                       {teacher.active ? "Deactivate" : "Activate"}
                     </button>
-
                     <button
                       type="button"
                       disabled={saving || !connected}

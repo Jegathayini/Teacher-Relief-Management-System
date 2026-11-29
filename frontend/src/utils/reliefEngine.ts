@@ -20,9 +20,14 @@ type ReliefRequest = {
   subject: string
 }
 
+export function normalizeSlotText(value: string | null | undefined): string {
+  return (value ?? "").trim().toLowerCase()
+}
+
 export function isValidIsoDate(date: string): boolean {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false
-  const [year, month, day] = date.split("-").map(Number)
+  const cleanDate = date.trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return false
+  const [year, month, day] = cleanDate.split("-").map(Number)
   const parsed = new Date(year, month - 1, day)
   return (
     parsed.getFullYear() === year &&
@@ -32,8 +37,9 @@ export function isValidIsoDate(date: string): boolean {
 }
 
 export function getDayName(date: string): string {
-  if (!isValidIsoDate(date)) return ""
-  const [year, month, day] = date.split("-").map(Number)
+  const cleanDate = date.trim()
+  if (!isValidIsoDate(cleanDate)) return ""
+  const [year, month, day] = cleanDate.split("-").map(Number)
   return new Date(year, month - 1, day).toLocaleDateString("en-US", {
     weekday: "long",
   })
@@ -45,10 +51,12 @@ export function isTeacherAbsentDuringPeriod(
   period: number,
   absences: Absence[]
 ): boolean {
+  const cleanDate = date.trim()
+  if (!cleanDate) return false
   return absences.some(
     (absence) =>
       absence.teacherId === teacherId &&
-      absence.date === date &&
+      absence.date.trim() === cleanDate &&
       absence.absentPeriods.includes(period)
   )
 }
@@ -59,18 +67,18 @@ export function isTeacherUnavailableDuringPeriod(
   period: number,
   unavailabilities: TeacherUnavailability[]
 ): boolean {
-  const dayName = getDayName(date)
+  const cleanDate = date.trim()
+  const dayName = getDayName(cleanDate)
   if (!dayName) return false
-  const normalizedDay = dayName.trim().toLowerCase()
+  const normalizedDay = normalizeSlotText(dayName)
 
   return unavailabilities.some(
     (item) =>
       item.teacherId === teacherId &&
       item.periods.includes(period) &&
-      ((item.scope === "date" && item.date === date) ||
+      ((item.scope === "date" && (item.date ?? "").trim() === cleanDate) ||
         (item.scope === "weekly" &&
-          item.day !== null &&
-          item.day.trim().toLowerCase() === normalizedDay))
+          normalizeSlotText(item.day) === normalizedDay))
   )
 }
 
@@ -83,17 +91,18 @@ export function getReliefSuggestions(
   lifetimeCounts: Record<string, number> = {},
   unavailabilities: TeacherUnavailability[] = []
 ): ReliefSuggestion[] {
-  const dayName = getDayName(request.date)
+  const cleanDate = request.date.trim()
+  const dayName = getDayName(cleanDate)
   if (!dayName) return []
 
-  const normalizedDay = dayName.trim().toLowerCase()
-  const requestedSubject = request.subject.trim().toLowerCase()
+  const normalizedDay = normalizeSlotText(dayName)
+  const requestedSubject = normalizeSlotText(request.subject)
 
   const busyTeacherIds = new Set(
     timetables
       .filter(
         (entry) =>
-          entry.day.trim().toLowerCase() === normalizedDay &&
+          normalizeSlotText(entry.day) === normalizedDay &&
           entry.period === request.period
       )
       .map((entry) => entry.teacherId)
@@ -103,7 +112,7 @@ export function getReliefSuggestions(
     assignments
       .filter(
         (assignment) =>
-          assignment.date === request.date &&
+          assignment.date.trim() === cleanDate &&
           assignment.period === request.period
       )
       .map((assignment) => assignment.reliefTeacherId)
@@ -118,13 +127,13 @@ export function getReliefSuggestions(
         teacher.id !== request.absentTeacherId &&
         !isTeacherAbsentDuringPeriod(
           teacher.id,
-          request.date,
+          cleanDate,
           request.period,
           absences
         ) &&
         !isTeacherUnavailableDuringPeriod(
           teacher.id,
-          request.date,
+          cleanDate,
           request.period,
           unavailabilities
         ) &&
@@ -134,7 +143,7 @@ export function getReliefSuggestions(
     .map((teacher) => {
       const reliefCount = assignments.filter(
         (assignment) =>
-          assignment.date === request.date &&
+          assignment.date.trim() === cleanDate &&
           assignment.reliefTeacherId === teacher.id
       ).length
 
@@ -154,7 +163,7 @@ export function getReliefSuggestions(
       const subjectMatch =
         Boolean(requestedSubject) &&
         teacher.subjects.some(
-          (subject) => subject.trim().toLowerCase() === requestedSubject
+          (subject) => normalizeSlotText(subject) === requestedSubject
         )
 
       return {
@@ -186,22 +195,29 @@ export function isReliefConflict(
   absences: Absence[],
   assignments: ReliefAssignment[],
   excludeAssignmentId?: string,
-  unavailabilities: TeacherUnavailability[] = []
+  unavailabilities: TeacherUnavailability[] = [],
+  teachers?: Teacher[]
 ): boolean {
-  const dayName = getDayName(date)
+  const cleanDate = date.trim()
+  const dayName = getDayName(cleanDate)
   if (!dayName) return true
-  const normalizedDay = dayName.trim().toLowerCase()
+
+  const normalizedDay = normalizeSlotText(dayName)
+
+  const isInactiveOrMissing = teachers
+    ? !(teachers.find((teacher) => teacher.id === teacherId)?.active ?? false)
+    : false
 
   const isAbsent = isTeacherAbsentDuringPeriod(
     teacherId,
-    date,
+    cleanDate,
     period,
     absences
   )
 
   const isUnavailable = isTeacherUnavailableDuringPeriod(
     teacherId,
-    date,
+    cleanDate,
     period,
     unavailabilities
   )
@@ -209,17 +225,23 @@ export function isReliefConflict(
   const hasRegularClass = timetables.some(
     (entry) =>
       entry.teacherId === teacherId &&
-      entry.day.trim().toLowerCase() === normalizedDay &&
+      normalizeSlotText(entry.day) === normalizedDay &&
       entry.period === period
   )
 
   const hasReliefAssignment = assignments.some(
     (assignment) =>
       assignment.reliefTeacherId === teacherId &&
-      assignment.date === date &&
+      assignment.date.trim() === cleanDate &&
       assignment.period === period &&
       assignment.id !== excludeAssignmentId
   )
 
-  return isAbsent || isUnavailable || hasRegularClass || hasReliefAssignment
+  return (
+    isInactiveOrMissing ||
+    isAbsent ||
+    isUnavailable ||
+    hasRegularClass ||
+    hasReliefAssignment
+  )
 }

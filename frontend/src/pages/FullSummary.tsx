@@ -55,8 +55,9 @@ export default function FullSummary() {
   const [tab, setTab] = useState<Tab>("teachers")
   const [search, setSearch] = useState("")
   const [refreshKey, setRefreshKey] = useState(0)
-  const [reportYear, setReportYear] = useState(() => new Date().getFullYear())
-
+  const [reportYearInput, setReportYearInput] = useState(() =>
+    String(new Date().getFullYear())
+  )
   const [reportMonth, setReportMonth] = useState(() => {
     const month = new Date().getMonth()
     return month === 0 ? 12 : month
@@ -64,7 +65,6 @@ export default function FullSummary() {
 
   useEffect(() => {
     let active = true
-
     async function loadSummary() {
       try {
         const [
@@ -84,7 +84,6 @@ export default function FullSummary() {
           fetchAcademicYear(),
           fetchSchoolName(),
         ])
-
         if (!active) return
         setData({
           teachers,
@@ -107,9 +106,7 @@ export default function FullSummary() {
         if (active) setLoading(false)
       }
     }
-
     void loadSummary()
-
     return () => {
       active = false
     }
@@ -117,11 +114,9 @@ export default function FullSummary() {
 
   const teacherNames = useMemo(() => {
     const names = new Map<string, string>()
-
     for (const teacher of data?.teachers ?? []) {
       names.set(teacher.id, teacher.name)
     }
-
     return names
   }, [data])
 
@@ -182,11 +177,11 @@ export default function FullSummary() {
   function handlePrintReport(type: "monthly" | "annual") {
     if (!data) return
     setReportError("")
-
+    const parsedYear = Number.parseInt(reportYearInput.trim(), 10)
     try {
       printTeacherReport({
         type,
-        year: reportYear,
+        year: parsedYear,
         month: reportMonth,
         schoolName: data.schoolName,
         teachers: data.teachers,
@@ -203,7 +198,25 @@ export default function FullSummary() {
     }
   }
 
-  const maxReportYear = Math.max(data?.academicYear ?? 2100, 2100)
+  const maxReportYear = Math.max(data?.academicYear ?? 2200, 2200)
+
+  const emptyColSpan =
+    tab === "reliefs"
+      ? 6
+      : tab === "teachers" || tab === "absences" || tab === "unavailability"
+        ? 4
+        : 3
+
+  const currentRowCount =
+    tab === "teachers"
+      ? filteredTeachers.length
+      : tab === "absences"
+        ? filteredAbsences.length
+        : tab === "reliefs"
+          ? filteredReliefs.length
+          : tab === "unavailability"
+            ? filteredUnavailabilities.length
+            : filteredCounts.length
 
   return (
     <div className="space-y-6">
@@ -213,19 +226,16 @@ export default function FullSummary() {
           <h1 className="text-2xl font-bold text-white sm:text-3xl">
             Full School Summary
           </h1>
-
           <p className="mt-2 text-sm text-slate-400">
             Teacher records, absence history, relief assignments,
             period-level unavailability, and lifetime relief statistics.
           </p>
-
           {data && (
             <p className="mt-2 text-xs text-cyan-400">
               Current Academic Year: {data.academicYear}
             </p>
           )}
         </div>
-
         <button
           type="button"
           onClick={handleRefresh}
@@ -254,14 +264,11 @@ export default function FullSummary() {
           {/* Statistics */}
           <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
             <SummaryCard title="Total Teachers" value={data.teachers.length} />
-
             <SummaryCard
               title="Absence Records"
               value={data.absences.length}
             />
-
             <SummaryCard title="Relief Records" value={data.reliefs.length} />
-
             <SummaryCard title="Lifetime Reliefs" value={lifetimeTotal} />
           </div>
 
@@ -270,12 +277,10 @@ export default function FullSummary() {
             <h2 className="text-lg font-semibold text-white">
               Print School Reports
             </h2>
-
             <p className="mt-1 text-sm text-slate-400">
               Generate monthly or annual teacher summaries for school
               administration.
             </p>
-
             <div className="mt-5 flex flex-wrap items-end gap-4">
               <div>
                 <label
@@ -284,16 +289,16 @@ export default function FullSummary() {
                 >
                   Year
                 </label>
-
                 <input
                   id="report-year"
                   type="number"
-                  min="2000"
+                  min={2000}
                   max={maxReportYear}
-                  value={reportYear}
-                  onChange={(event) =>
-                    setReportYear(Number(event.target.value))
-                  }
+                  value={reportYearInput}
+                  onChange={(event) => {
+                    setReportYearInput(event.target.value)
+                    setReportError("")
+                  }}
                   className="w-28 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-white"
                 />
               </div>
@@ -305,7 +310,6 @@ export default function FullSummary() {
                 >
                   Month
                 </label>
-
                 <select
                   id="report-month"
                   value={reportMonth}
@@ -342,7 +346,6 @@ export default function FullSummary() {
               >
                 Print Monthly Report
               </button>
-
               <button
                 type="button"
                 onClick={() => handlePrintReport("annual")}
@@ -351,7 +354,6 @@ export default function FullSummary() {
                 Print Annual Report
               </button>
             </div>
-
             {reportError && (
               <p role="alert" className="mt-3 text-sm text-red-400">
                 {reportError}
@@ -359,22 +361,27 @@ export default function FullSummary() {
             )}
           </section>
 
-          {/* Detailed Tables */}
-          <section className="overflow-hidden rounded-xl border border-slate-700 bg-slate-900">
+          {/* Detailed School Records */}
+          <section className="rounded-xl border border-slate-700 bg-slate-900">
             <div className="border-b border-slate-700 p-5">
               <h2 className="text-lg font-semibold text-white">
                 Detailed School Records
               </h2>
-
               <p className="mt-1 text-xs text-slate-400">
                 Read-only information from your school database.
               </p>
 
-              <div className="mt-5 flex flex-wrap gap-2">
+              <div
+                role="tablist"
+                aria-label="School record categories"
+                className="mt-5 flex flex-wrap gap-2"
+              >
                 {tabs.map((item) => (
                   <button
                     key={item.id}
                     type="button"
+                    role="tab"
+                    aria-selected={tab === item.id}
                     onClick={() => {
                       setTab(item.id)
                       setSearch("")
@@ -412,7 +419,6 @@ export default function FullSummary() {
                         <th className={headClass}>Lifetime Reliefs</th>
                       </>
                     )}
-
                     {tab === "absences" && (
                       <>
                         <th className={headClass}>Date</th>
@@ -421,7 +427,6 @@ export default function FullSummary() {
                         <th className={headClass}>Reason</th>
                       </>
                     )}
-
                     {tab === "reliefs" && (
                       <>
                         <th className={headClass}>Date</th>
@@ -432,7 +437,6 @@ export default function FullSummary() {
                         <th className={headClass}>Subject</th>
                       </>
                     )}
-
                     {tab === "unavailability" && (
                       <>
                         <th className={headClass}>Teacher</th>
@@ -441,7 +445,6 @@ export default function FullSummary() {
                         <th className={headClass}>Reason</th>
                       </>
                     )}
-
                     {tab === "counts" && (
                       <>
                         <th className={headClass}>Teacher</th>
@@ -451,8 +454,17 @@ export default function FullSummary() {
                     )}
                   </tr>
                 </thead>
-
                 <tbody className="divide-y divide-slate-800">
+                  {currentRowCount === 0 && (
+                    <tr>
+                      <td
+                        colSpan={emptyColSpan}
+                        className="px-4 py-8 text-center text-sm text-slate-400"
+                      >
+                        No matching records found.
+                      </td>
+                    </tr>
+                  )}
                   {tab === "teachers" &&
                     filteredTeachers.map((teacher) => (
                       <tr key={teacher.id} className="hover:bg-slate-800/40">

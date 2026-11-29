@@ -1,8 +1,4 @@
-import type {
-  Teacher,
-  Absence,
-  ReliefAssignment,
-} from "../types"
+import type { Teacher, Absence, ReliefAssignment } from "../types"
 
 export type ReportType = "monthly" | "annual"
 
@@ -43,7 +39,7 @@ export function printTeacherReport(input: TeacherReportInput): void {
   } = input
 
   if (!Number.isInteger(year) || year < 2000 || year > 2200) {
-    throw new Error("Select a valid report year.")
+    throw new Error("Select a valid report year (2000–2200).")
   }
 
   if (
@@ -63,45 +59,65 @@ export function printTeacherReport(input: TeacherReportInput): void {
   const periodLabel =
     type === "monthly" ? `${monthName} ${year}` : `Academic Year ${year}`
 
-  function belongsToPeriod(date: string) {
-    const dateYear = Number(date.slice(0, 4))
-    const dateMonth = Number(date.slice(5, 7))
-
-    return (
-      dateYear === year &&
-      (type === "annual" || dateMonth === month)
-    )
+  function belongsToPeriod(date: string): boolean {
+    const cleanDate = date.trim()
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return false
+    const dateYear = Number(cleanDate.slice(0, 4))
+    const dateMonth = Number(cleanDate.slice(5, 7))
+    return dateYear === year && (type === "annual" || dateMonth === month)
   }
 
-  const periodAbsences = absences.filter((a) => belongsToPeriod(a.date))
+  const periodAbsences = absences.filter(
+    (a) => belongsToPeriod(a.date) && (a.absentPeriods?.length ?? 0) > 0
+  )
   const periodReliefs = reliefs.filter((r) => belongsToPeriod(r.date))
 
-  const rows = [...teachers]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((teacher, index) => {
-      const teacherAbsences = periodAbsences.filter(
-        (a) => a.teacherId === teacher.id
-      )
-      const absentDates = new Set(teacherAbsences.map((a) => a.date))
-      const absentPeriodsCount = teacherAbsences.reduce(
-        (sum, a) => sum + (a.absentPeriods?.length ?? 8),
-        0
-      )
+  const knownTeacherIds = new Set(teachers.map((t) => t.id))
+  const archivedTeacherIds = new Set<string>()
+  for (const absence of periodAbsences) {
+    if (!knownTeacherIds.has(absence.teacherId)) {
+      archivedTeacherIds.add(absence.teacherId)
+    }
+  }
+  for (const relief of periodReliefs) {
+    if (!knownTeacherIds.has(relief.reliefTeacherId)) {
+      archivedTeacherIds.add(relief.reliefTeacherId)
+    }
+  }
 
-      const reliefCount = periodReliefs.filter(
-        (r) => r.reliefTeacherId === teacher.id
-      ).length
+  const reportTeachers: Teacher[] = [
+    ...[...teachers].sort((a, b) => a.name.localeCompare(b.name)),
+    ...[...archivedTeacherIds].map((id) => ({
+      id,
+      name: "Former / Deleted Teacher",
+      subjects: [],
+      active: false,
+    })),
+  ]
 
-      return {
-        number: index + 1,
-        name: teacher.name,
-        subjects: teacher.subjects.join(", ") || "—",
-        absentDays: absentDates.size,
-        absentPeriods: absentPeriodsCount,
-        reliefCount,
-        lifetime: lifetimeCounts[teacher.id] ?? 0,
-      }
-    })
+  const rows = reportTeachers.map((teacher, index) => {
+    const teacherAbsences = periodAbsences.filter(
+      (a) => a.teacherId === teacher.id
+    )
+    const absentDates = new Set(teacherAbsences.map((a) => a.date))
+    const absentPeriodsCount = teacherAbsences.reduce(
+      (sum, a) => sum + (a.absentPeriods?.length ?? 0),
+      0
+    )
+    const reliefCount = periodReliefs.filter(
+      (r) => r.reliefTeacherId === teacher.id
+    ).length
+
+    return {
+      number: index + 1,
+      name: teacher.active ? teacher.name : `${teacher.name} (Inactive)`,
+      subjects: teacher.subjects.join(", ") || "—",
+      absentDays: absentDates.size,
+      absentPeriods: absentPeriodsCount,
+      reliefCount,
+      lifetime: lifetimeCounts[teacher.id] ?? 0,
+    }
+  })
 
   const totalAbsentDays = rows.reduce((sum, row) => sum + row.absentDays, 0)
   const totalAbsentPeriods = rows.reduce(
@@ -109,12 +125,14 @@ export function printTeacherReport(input: TeacherReportInput): void {
     0
   )
   const totalTableReliefs = rows.reduce((sum, row) => sum + row.reliefCount, 0)
-  const totalReliefs = periodReliefs.length
   const totalLifetime = rows.reduce((sum, row) => sum + row.lifetime, 0)
 
-  const tableRows = rows
-    .map(
-      (row) => `
+  const tableRows =
+    rows.length === 0
+      ? `<tr><td colspan="7" class="number">No teacher records available for this period.</td></tr>`
+      : rows
+          .map(
+            (row) => `
       <tr>
         <td>${row.number}</td>
         <td>${escapeHtml(row.name)}</td>
@@ -125,11 +143,10 @@ export function printTeacherReport(input: TeacherReportInput): void {
         <td class="number">${row.lifetime}</td>
       </tr>
     `
-    )
-    .join("")
+          )
+          .join("")
 
-  const html = `
-<!DOCTYPE html>
+  const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
@@ -139,45 +156,41 @@ export function printTeacherReport(input: TeacherReportInput): void {
       size: A4 landscape;
       margin: 14mm;
     }
-
+    * {
+      box-sizing: border-box;
+    }
     body {
       font-family: Arial, sans-serif;
       color: #111827;
       font-size: 11px;
       line-height: 1.5;
+      margin: 0;
     }
-
     h1, h2, p {
       margin: 0;
     }
-
     header {
       text-align: center;
       border-bottom: 2px solid #111827;
       padding-bottom: 14px;
       margin-bottom: 20px;
     }
-
     header h1 {
       font-size: 20px;
     }
-
     header h2 {
       font-size: 15px;
       margin-top: 5px;
     }
-
     header p {
       margin-top: 5px;
       color: #475569;
     }
-
     .stats {
       display: flex;
       gap: 12px;
       margin-bottom: 20px;
     }
-
     .stat {
       flex: 1;
       border: 1px solid #cbd5e1;
@@ -185,69 +198,63 @@ export function printTeacherReport(input: TeacherReportInput): void {
       padding: 12px;
       text-align: center;
     }
-
     .stat strong {
       display: block;
       font-size: 22px;
     }
-
     .stat span {
       color: #475569;
     }
-
     h3 {
       font-size: 14px;
       margin-bottom: 10px;
     }
-
     table {
       width: 100%;
       border-collapse: collapse;
     }
-
     th, td {
       border: 1px solid #94a3b8;
       padding: 7px 9px;
       text-align: left;
     }
-
     th {
       background: #e2e8f0;
     }
-
     .number {
       text-align: center;
     }
-
     thead {
       display: table-header-group;
     }
-
     tr {
       break-inside: avoid;
       page-break-inside: avoid;
     }
-
     .signatures {
       display: flex;
       justify-content: space-between;
       gap: 40px;
-      margin-top: 65px;
+      margin-top: 56px;
       break-inside: avoid;
+      page-break-inside: avoid;
     }
-
     .signature {
       width: 42%;
       border-top: 1px solid #111827;
       padding-top: 8px;
     }
-
     .note {
       margin-top: 15px;
       color: #64748b;
       font-size: 10px;
     }
-
+    @media print {
+      body {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+    }
     @media screen {
       body {
         max-width: 1100px;
@@ -266,7 +273,6 @@ export function printTeacherReport(input: TeacherReportInput): void {
     </h2>
     <p>${escapeHtml(periodLabel)}</p>
   </header>
-
   <div class="stats">
     <div class="stat">
       <strong>${teachers.length}</strong>
@@ -277,23 +283,21 @@ export function printTeacherReport(input: TeacherReportInput): void {
       <span>Recorded Absence Days</span>
     </div>
     <div class="stat">
-      <strong>${totalReliefs}</strong>
+      <strong>${totalTableReliefs}</strong>
       <span>Relief Assignments</span>
     </div>
   </div>
-
   <h3>Teacher-wise Summary</h3>
-
   <table>
     <thead>
       <tr>
         <th>No.</th>
         <th>Teacher Name</th>
         <th>Subjects</th>
-        <th>Absent Days</th>
-        <th>Absent Periods</th>
-        <th>Reliefs (${escapeHtml(periodLabel)})</th>
-        <th>Lifetime Reliefs</th>
+        <th class="number">Absent Days</th>
+        <th class="number">Absent Periods</th>
+        <th class="number">Reliefs (${escapeHtml(periodLabel)})</th>
+        <th class="number">Lifetime Reliefs</th>
       </tr>
     </thead>
     <tbody>
@@ -307,13 +311,11 @@ export function printTeacherReport(input: TeacherReportInput): void {
       </tr>
     </tbody>
   </table>
-
   <p class="note">
     Generated by ReliefMS on
     ${escapeHtml(new Date().toLocaleDateString("en-GB"))}.
     Lifetime relief totals cover all recorded academic years.
   </p>
-
   <div class="signatures">
     <div class="signature">
       Prepared by<br />
@@ -325,11 +327,9 @@ export function printTeacherReport(input: TeacherReportInput): void {
     </div>
   </div>
 </body>
-</html>
-`
+</html>`
 
   const printWindow = window.open("", "_blank")
-
   if (!printWindow) {
     throw new Error("Please allow pop-ups to print the report.")
   }
@@ -340,12 +340,12 @@ export function printTeacherReport(input: TeacherReportInput): void {
 
   let printed = false
   const triggerPrint = () => {
-    if (printed) return
+    if (printed || printWindow.closed) return
     printed = true
     printWindow.focus()
     printWindow.print()
   }
 
   printWindow.addEventListener("load", triggerPrint, { once: true })
-  window.setTimeout(triggerPrint, 250)
+  window.setTimeout(triggerPrint, 300)
 }

@@ -1,15 +1,23 @@
 import GradeClassManager from "../components/GradeClassManager"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import AcademicYearManager from "../components/AcademicYearManager"
 import {
   fetchCloudTeachers,
   fetchCloudDashboardStats,
-  fetchAbsences,
-  fetchReliefAssignments,
+  fetchAbsencesByDate,
+  fetchReliefAssignmentsByDate,
+  fetchTimetables,
+  fetchTeacherUnavailabilities,
 } from "../services/api"
 import type { CloudDashboardStats } from "../services/api"
-import type { Teacher, Absence, ReliefAssignment } from "../types"
-import { isValidIsoDate } from "../utils/reliefEngine"
+import type {
+  Teacher,
+  TimetableEntry,
+  Absence,
+  ReliefAssignment,
+  TeacherUnavailability,
+} from "../types"
+import { isValidIsoDate, isReliefConflict } from "../utils/reliefEngine"
 
 function getToday(): string {
   const now = new Date()
@@ -21,51 +29,59 @@ function getToday(): string {
 
 function Dashboard() {
   const [teachers, setTeachers] = useState<Teacher[]>([])
+  const [timetables, setTimetables] = useState<TimetableEntry[]>([])
+  const [unavailabilities, setUnavailabilities] = useState<
+    TeacherUnavailability[]
+  >([])
   const [date, setDate] = useState(getToday)
   const [dailyStats, setDailyStats] = useState<CloudDashboardStats | null>(null)
   const [dailyAbsences, setDailyAbsences] = useState<Absence[]>([])
   const [dailyReliefs, setDailyReliefs] = useState<ReliefAssignment[]>([])
-
   const [loading, setLoading] = useState(true)
   const [dailyLoading, setDailyLoading] = useState(true)
   const [loadError, setLoadError] = useState("")
   const [dailyError, setDailyError] = useState("")
-
   const [backendStatus, setBackendStatus] = useState<
     "checking" | "connected" | "disconnected"
   >("checking")
+  const [refreshTick, setRefreshTick] = useState(0)
+
+  const loadBaseData = useCallback(async (isCancelled: () => boolean) => {
+    setLoading(true)
+    try {
+      const [loadedTeachers, loadedTimetables, loadedUnavailabilities] =
+        await Promise.all([
+          fetchCloudTeachers(),
+          fetchTimetables(),
+          fetchTeacherUnavailabilities(),
+        ])
+      if (isCancelled()) return
+      setTeachers(loadedTeachers)
+      setTimetables(loadedTimetables)
+      setUnavailabilities(loadedUnavailabilities)
+      setBackendStatus("connected")
+      setLoadError("")
+    } catch (error) {
+      if (isCancelled()) return
+      console.error("Dashboard cloud load failed:", error)
+      setBackendStatus("disconnected")
+      setLoadError(
+        error instanceof Error
+          ? error.message
+          : "Could not load teachers from Supabase."
+      )
+    } finally {
+      if (!isCancelled()) setLoading(false)
+    }
+  }, [])
 
   useEffect(() => {
     let cancelled = false
-
-    async function loadTeachers() {
-      try {
-        const result = await fetchCloudTeachers()
-        if (cancelled) return
-
-        setTeachers(result)
-        setBackendStatus("connected")
-        setLoadError("")
-      } catch (error) {
-        if (cancelled) return
-
-        console.error("Dashboard cloud load failed:", error)
-        setBackendStatus("disconnected")
-        setLoadError(
-          error instanceof Error
-            ? error.message
-            : "Could not load teachers from Supabase."
-        )
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-
-    void loadTeachers()
+    void loadBaseData(() => cancelled)
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [loadBaseData, refreshTick])
 
   useEffect(() => {
     let cancelled = false
@@ -89,18 +105,15 @@ function Dashboard() {
       try {
         const [stats, absences, reliefs] = await Promise.all([
           fetchCloudDashboardStats(date),
-          fetchAbsences(),
-          fetchReliefAssignments(),
+          fetchAbsencesByDate(date),
+          fetchReliefAssignmentsByDate(date),
         ])
-
         if (cancelled) return
-
         setDailyStats(stats)
-        setDailyAbsences(absences.filter((a) => a.date === date))
-        setDailyReliefs(reliefs.filter((r) => r.date === date))
+        setDailyAbsences(absences)
+        setDailyReliefs(reliefs)
       } catch (error) {
         if (cancelled) return
-
         console.error("Daily dashboard load failed:", error)
         setDailyError(
           error instanceof Error
@@ -116,20 +129,35 @@ function Dashboard() {
     return () => {
       cancelled = true
     }
-  }, [date])
+  }, [date, refreshTick])
 
   const connected = backendStatus === "connected"
   const totalTeachers = teachers.length
   const activeTeachers = teachers.filter((t) => t.active).length
   const inactiveTeachers = teachers.filter((t) => !t.active).length
 
-  const teacherNames = new Map(
-    teachers.map((t) => [t.id, t.name])
-  )
+  const teacherNames = new Map(teachers.map((t) => [t.id, t.name]))
 
   function getTeacherName(id: string): string {
     return teacherNames.get(id) ?? "Unknown Teacher"
   }
+
+  const dailyConflicts =
+    connected && isValidIsoDate(date)
+      ? dailyReliefs.filter((relief) =>
+          isReliefConflict(
+            relief.reliefTeacherId,
+            date,
+            relief.period,
+            timetables,
+            dailyAbsences,
+            dailyReliefs,
+            relief.id,
+            unavailabilities,
+            teachers
+          )
+        )
+      : []
 
   const summaryCards = [
     {
@@ -191,7 +219,6 @@ function Dashboard() {
                     : "bg-amber-400"
               }`}
             />
-
             <span>
               {connected
                 ? "Teacher Cloud Connected"
@@ -216,19 +243,45 @@ function Dashboard() {
               className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-white outline-none focus:border-cyan-500"
             />
           </div>
+
+          <button
+            type="button"
+            disabled={loading || dailyLoading}
+            onClick={() => setRefreshTick((value) => value + 1)}
+            className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            Refresh
+          </button>
         </div>
       </div>
 
       {loadError && (
-        <p role="alert" className="rounded-lg border border-red-800 bg-red-950 p-4 text-red-300">
+        <p
+          role="alert"
+          className="rounded-lg border border-red-800 bg-red-950 p-4 text-red-300"
+        >
           {loadError}
         </p>
       )}
-
       {dailyError && (
-        <p role="alert" className="rounded-lg border border-red-800 bg-red-950 p-4 text-red-300">
+        <p
+          role="alert"
+          className="rounded-lg border border-red-800 bg-red-950 p-4 text-red-300"
+        >
           Daily records: {dailyError}
         </p>
+      )}
+
+      {dailyConflicts.length > 0 && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-700 bg-red-950/30 p-4 text-sm text-red-200"
+        >
+          <strong>Replacement Alert:</strong> {dailyConflicts.length} relief
+          assignment(s) on {date} have an absent, unavailable, inactive, or
+          conflicted substitute teacher. Open Relief Assignments to confirm
+          replacements.
+        </div>
       )}
 
       {/* Dashboard Summary Cards */}
@@ -261,12 +314,19 @@ function Dashboard() {
         <p className="mt-1 text-sm text-slate-400">
           Teacher records from your school's Supabase database.
         </p>
-
         <div className="mt-4 grid gap-4 sm:grid-cols-3">
           {[
             { title: "Total Teachers", count: totalTeachers, color: "text-white" },
-            { title: "Active Teachers", count: activeTeachers, color: "text-green-400" },
-            { title: "Inactive Teachers", count: inactiveTeachers, color: "text-amber-400" },
+            {
+              title: "Active Teachers",
+              count: activeTeachers,
+              color: "text-green-400",
+            },
+            {
+              title: "Inactive Teachers",
+              count: inactiveTeachers,
+              color: "text-amber-400",
+            },
           ].map((item) => (
             <div key={item.title} className="rounded-lg bg-slate-700 p-4">
               <p className="text-sm text-slate-300">{item.title}</p>
@@ -287,7 +347,6 @@ function Dashboard() {
           <h2 className="mb-4 text-lg font-semibold text-white">
             Absent Teachers — {date || "No date selected"}
           </h2>
-
           {dailyLoading ? (
             <p className="text-sm text-slate-400">Loading absences...</p>
           ) : dailyError ? (
@@ -322,7 +381,6 @@ function Dashboard() {
           <h2 className="mb-4 text-lg font-semibold text-white">
             Relief Assignments — {date || "No date selected"}
           </h2>
-
           {dailyLoading ? (
             <p className="text-sm text-slate-400">Loading assignments...</p>
           ) : dailyError ? (
@@ -333,25 +391,39 @@ function Dashboard() {
             </p>
           ) : (
             <div className="space-y-3">
-              {dailyReliefs.map((relief) => (
-                <div
-                  key={relief.id}
-                  className="rounded-lg border border-slate-600 bg-slate-700 p-3"
-                >
-                  <p className="font-semibold text-white">
-                    {relief.className} — Period {relief.period}
-                  </p>
-                  <p className="mt-1 text-sm text-slate-300">
-                    Relief Teacher: {getTeacherName(relief.reliefTeacherId)}
-                  </p>
-                  <p className="text-sm text-slate-400">
-                    Absent: {getTeacherName(relief.absentTeacherId)}
-                  </p>
-                  <p className="text-sm text-slate-400">
-                    Subject: {relief.subject}
-                  </p>
-                </div>
-              ))}
+              {dailyReliefs.map((relief) => {
+                const conflicted = dailyConflicts.some(
+                  (item) => item.id === relief.id
+                )
+                return (
+                  <div
+                    key={relief.id}
+                    className={`rounded-lg border p-3 ${
+                      conflicted
+                        ? "border-red-700 bg-red-950/40"
+                        : "border-slate-600 bg-slate-700"
+                    }`}
+                  >
+                    <p className="font-semibold text-white">
+                      {relief.className} — Period {relief.period}
+                    </p>
+                    <p
+                      className={`mt-1 text-sm ${
+                        conflicted ? "text-red-300" : "text-slate-300"
+                      }`}
+                    >
+                      Relief Teacher: {getTeacherName(relief.reliefTeacherId)}
+                      {conflicted ? " (Conflict)" : ""}
+                    </p>
+                    <p className="text-sm text-slate-400">
+                      Absent: {getTeacherName(relief.absentTeacherId)}
+                    </p>
+                    <p className="text-sm text-slate-400">
+                      Subject: {relief.subject}
+                    </p>
+                  </div>
+                )
+              })}
             </div>
           )}
         </div>
@@ -362,7 +434,6 @@ function Dashboard() {
         <h2 className="mb-4 text-lg font-semibold text-white">
           Lessons Needing Relief — {date || "No date selected"}
         </h2>
-
         {dailyLoading ? (
           <p className="text-sm text-slate-400">
             Calculating daily relief coverage...
@@ -379,16 +450,16 @@ function Dashboard() {
                 {dailyStats.reliefAssigned}
               </p>
             </div>
-
             <div className="rounded-lg bg-slate-700 p-4">
               <p className="text-sm text-slate-300">Pending Lessons</p>
               <p className="mt-2 text-2xl font-bold text-amber-400">
                 {dailyStats.pendingRelief}
               </p>
             </div>
-
             <div className="rounded-lg bg-slate-700 p-4">
-              <p className="text-sm text-slate-300">Total Lessons Requiring Relief</p>
+              <p className="text-sm text-slate-300">
+                Total Lessons Requiring Relief
+              </p>
               <p className="mt-2 text-2xl font-bold text-cyan-400">
                 {dailyStats.reliefAssigned + dailyStats.pendingRelief}
               </p>

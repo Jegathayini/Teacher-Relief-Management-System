@@ -20,6 +20,7 @@ import type {
   TeacherUnavailability,
 } from "../types"
 import {
+  normalizeSlotText,
   getDayName,
   isValidIsoDate,
   getReliefSuggestions,
@@ -132,8 +133,10 @@ export default function ReliefAssignments() {
 
   const validDate = isValidIsoDate(date)
   const dayName = validDate ? getDayName(date) : ""
+  const normalizedDay = normalizeSlotText(dayName)
+
   const dailyAssignments = validDate
-    ? assignments.filter((assignment) => assignment.date === date)
+    ? assignments.filter((assignment) => assignment.date.trim() === date.trim())
     : []
 
   const conflictingAssignments = dailyAssignments.filter((assignment) =>
@@ -145,11 +148,21 @@ export default function ReliefAssignments() {
       absences,
       assignments,
       assignment.id,
-      unavailabilities
+      unavailabilities,
+      teachers
     )
   )
 
   function getConflictReason(assignment: ReliefAssignment): string {
+    const teacher = teachers.find(
+      (item) => item.id === assignment.reliefTeacherId
+    )
+    if (!teacher) {
+      return "Assigned substitute teacher record no longer exists"
+    }
+    if (!teacher.active) {
+      return "Assigned substitute teacher is inactive"
+    }
     if (
       isTeacherAbsentDuringPeriod(
         assignment.reliefTeacherId,
@@ -170,7 +183,16 @@ export default function ReliefAssignments() {
     ) {
       return "Marked unavailable during assigned period"
     }
-    return "Schedule or double-booking conflict during assigned period"
+    const hasRegularClass = timetables.some(
+      (entry) =>
+        entry.teacherId === assignment.reliefTeacherId &&
+        normalizeSlotText(entry.day) === normalizedDay &&
+        entry.period === assignment.period
+    )
+    if (hasRegularClass) {
+      return "Scheduled for a regular class during this period"
+    }
+    return "Double-booked for another relief assignment during this period"
   }
 
   function getTeacherName(id: string): string {
@@ -180,32 +202,33 @@ export default function ReliefAssignments() {
   }
 
   function findAssignment(entry: TimetableEntry): ReliefAssignment | undefined {
+    const normalizedClass = normalizeSlotText(entry.className)
     return dailyAssignments.find(
       (assignment) =>
         assignment.period === entry.period &&
-        assignment.className === entry.className &&
+        normalizeSlotText(assignment.className) === normalizedClass &&
         assignment.absentTeacherId === entry.teacherId
     )
   }
 
   function isSplitPeriod(entry: TimetableEntry): boolean {
-    if (!dayName) return false
+    if (!normalizedDay) return false
+    const normalizedClass = normalizeSlotText(entry.className)
     return (
       timetables.filter(
         (other) =>
-          other.day === dayName &&
+          normalizeSlotText(other.day) === normalizedDay &&
           other.period === entry.period &&
-          other.className.trim().toLowerCase() ===
-            entry.className.trim().toLowerCase()
+          normalizeSlotText(other.className) === normalizedClass
       ).length > 1
     )
   }
 
-  const affectedLessons = dayName
+  const affectedLessons = normalizedDay
     ? timetables
         .filter(
           (entry) =>
-            entry.day === dayName &&
+            normalizeSlotText(entry.day) === normalizedDay &&
             isTeacherAbsentDuringPeriod(
               entry.teacherId,
               date,
@@ -216,7 +239,9 @@ export default function ReliefAssignments() {
         .sort(
           (a, b) =>
             a.period - b.period ||
-            a.className.localeCompare(b.className) ||
+            a.className.localeCompare(b.className, undefined, {
+              numeric: true,
+            }) ||
             getTeacherName(a.teacherId).localeCompare(
               getTeacherName(b.teacherId)
             )
@@ -270,6 +295,7 @@ export default function ReliefAssignments() {
       )
     )
       return
+
     setBusyId(assignment.id)
     setError("")
     setSuccess("")
@@ -303,6 +329,7 @@ export default function ReliefAssignments() {
       setError("Select a different active replacement teacher.")
       return
     }
+
     if (
       !window.confirm(
         `Replace ${getTeacherName(assignment.reliefTeacherId)} with ${newTeacher.name}\n` +
@@ -480,8 +507,9 @@ export default function ReliefAssignments() {
             </h2>
             <p className="mt-1 text-sm text-slate-300">
               {conflictingAssignments.length} assignment(s) have a substitute
-              teacher who is absent, marked unavailable, or double-booked during
-              the assigned period. Confirm a replacement below.
+              teacher who is absent, marked unavailable, inactive, or
+              double-booked during the assigned period. Confirm a replacement
+              below.
             </p>
           </div>
           {conflictingAssignments.map((assignment) => {
@@ -502,6 +530,7 @@ export default function ReliefAssignments() {
               (suggestion) =>
                 suggestion.teacher.id !== assignment.reliefTeacherId
             )
+
             return (
               <div
                 key={assignment.id}
@@ -523,6 +552,7 @@ export default function ReliefAssignments() {
                     {getConflictReason(assignment)}
                   </p>
                 </div>
+
                 <h4 className="text-sm font-semibold text-cyan-300">
                   Suggested Replacement Teachers
                 </h4>
@@ -578,9 +608,14 @@ export default function ReliefAssignments() {
         <h2 className="text-xl font-semibold text-white">
           Lessons Requiring Relief
         </h2>
+
         {databaseStatus !== "Connected to Supabase" ? (
           <div className="rounded-xl bg-slate-800 p-6 text-slate-300">
             Waiting for Supabase data. Try refreshing the page.
+          </div>
+        ) : !validDate ? (
+          <div className="rounded-xl bg-slate-800 p-6 text-amber-300">
+            Select a valid date to view affected lessons.
           </div>
         ) : affectedLessons.length === 0 ? (
           <div className="rounded-xl bg-slate-800 p-6 text-slate-300">
@@ -612,6 +647,7 @@ export default function ReliefAssignments() {
                   unavailabilities
                 )
             const split = isSplitPeriod(entry)
+
             return (
               <div key={entry.id} className="rounded-xl bg-slate-800 p-6">
                 <div className="flex flex-wrap items-start justify-between gap-4">
@@ -647,6 +683,7 @@ export default function ReliefAssignments() {
                         : "Pending"}
                   </span>
                 </div>
+
                 {existingAssignment ? (
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-700 p-4">
                     <div>
@@ -757,7 +794,9 @@ export default function ReliefAssignments() {
                   .sort(
                     (a, b) =>
                       a.period - b.period ||
-                      a.className.localeCompare(b.className) ||
+                      a.className.localeCompare(b.className, undefined, {
+                        numeric: true,
+                      }) ||
                       getTeacherName(a.absentTeacherId).localeCompare(
                         getTeacherName(b.absentTeacherId)
                       )
