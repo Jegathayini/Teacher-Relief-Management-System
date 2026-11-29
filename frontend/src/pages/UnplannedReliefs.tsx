@@ -1,15 +1,12 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
-  fetchTeachers,
-  fetchTimetables,
   fetchAbsences,
   fetchReliefAssignments,
-  fetchSchoolReliefCounts,
-  fetchTeacherUnavailabilities,
   createAbsence,
   createReliefAssignment,
   replaceReliefAssignment,
 } from "../services/api"
+import { useSchoolData } from "../context/SchoolDataContext"
 import {
   normalizeSlotText,
   getDayName,
@@ -18,16 +15,9 @@ import {
   isTeacherUnavailableDuringPeriod,
   isReliefConflict,
 } from "../utils/reliefEngine"
-import type {
-  Teacher,
-  TimetableEntry,
-  Absence,
-  ReliefAssignment,
-  TeacherUnavailability,
-} from "../types"
+import type { Absence, ReliefAssignment } from "../types"
 
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8]
-
 type PeriodPreset = "full" | "first" | "second"
 type SaveStatusType = "success" | "warning" | "error" | ""
 
@@ -40,26 +30,27 @@ function getLocalDate(): string {
 }
 
 export default function UnplannedReliefs() {
-  const [teachers, setTeachers] = useState<Teacher[]>([])
-  const [timetables, setTimetables] = useState<TimetableEntry[]>([])
+  const {
+    teachers,
+    timetables,
+    unavailabilities,
+    deactivations,
+    lifetimeCounts,
+    loading: coreLoading,
+    error: coreError,
+    refreshCoreData,
+  } = useSchoolData()
+
   const [absences, setAbsences] = useState<Absence[]>([])
   const [assignments, setAssignments] = useState<ReliefAssignment[]>([])
-  const [unavailabilities, setUnavailabilities] = useState<
-    TeacherUnavailability[]
-  >([])
-  const [lifetimeCounts, setLifetimeCounts] = useState<Record<string, number>>(
-    {}
-  )
   const [chosenTeachers, setChosenTeachers] = useState<Record<string, string>>(
     {}
   )
-
-  const [loading, setLoading] = useState(true)
+  const [dailyLoading, setDailyLoading] = useState(true)
   const [error, setError] = useState("")
   const [saving, setSaving] = useState(false)
   const [saveMessage, setSaveMessage] = useState("")
   const [saveStatusType, setSaveStatusType] = useState<SaveStatusType>("")
-
   const [selectedTeacherId, setSelectedTeacherId] = useState("")
   const [selectedDate, setSelectedDate] = useState(getLocalDate)
   const [selectedPeriods, setSelectedPeriods] = useState<number[]>([
@@ -71,31 +62,15 @@ export default function UnplannedReliefs() {
     let active = true
 
     async function loadData() {
+      setDailyLoading(true)
       try {
-        const [
-          teacherData,
-          timetableData,
-          absenceData,
-          assignmentData,
-          countsData,
-          unavailabilityData,
-        ] = await Promise.all([
-          fetchTeachers(),
-          fetchTimetables(),
+        const [absenceData, assignmentData] = await Promise.all([
           fetchAbsences(),
           fetchReliefAssignments(),
-          fetchSchoolReliefCounts(),
-          fetchTeacherUnavailabilities(),
         ])
-
         if (!active) return
-
-        setTeachers(teacherData)
-        setTimetables(timetableData)
         setAbsences(absenceData)
         setAssignments(assignmentData)
-        setLifetimeCounts(countsData)
-        setUnavailabilities(unavailabilityData)
         setError("")
       } catch (err) {
         if (!active) return
@@ -103,9 +78,7 @@ export default function UnplannedReliefs() {
           err instanceof Error ? err.message : "Failed to load school data."
         )
       } finally {
-        if (active) {
-          setLoading(false)
-        }
+        if (active) setDailyLoading(false)
       }
     }
 
@@ -145,116 +118,155 @@ export default function UnplannedReliefs() {
     }
   }
 
-  const selectedTeacher = teachers.find(
-    (teacher) => teacher.id === selectedTeacherId
+  const teacherMap = useMemo(
+    () => new Map(teachers.map((teacher) => [teacher.id, teacher])),
+    [teachers]
   )
+
+  const sortedActiveTeachers = useMemo(
+    () =>
+      teachers
+        .filter((teacher) => teacher.active)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [teachers]
+  )
+
+  const selectedTeacher = teacherMap.get(selectedTeacherId)
   const validDate = isValidIsoDate(selectedDate)
   const selectedDay = validDate ? getDayName(selectedDate) : ""
   const normalizedSelectedDay = normalizeSlotText(selectedDay)
+  const cleanSelectedDate = selectedDate.trim()
 
-  const overlappingUnavailPeriods =
-    selectedTeacherId && validDate
-      ? selectedPeriods.filter((period) =>
-          isTeacherUnavailableDuringPeriod(
-            selectedTeacherId,
-            selectedDate,
-            period,
-            unavailabilities
+  const overlappingUnavailPeriods = useMemo(
+    () =>
+      selectedTeacherId && validDate
+        ? selectedPeriods.filter((period) =>
+            isTeacherUnavailableDuringPeriod(
+              selectedTeacherId,
+              selectedDate,
+              period,
+              unavailabilities
+            )
           )
+        : [],
+    [selectedTeacherId, validDate, selectedPeriods, selectedDate, unavailabilities]
+  )
+
+  const affectedLessons = useMemo(() => {
+    if (!selectedTeacherId || !normalizedSelectedDay) return []
+    return timetables
+      .filter(
+        (entry) =>
+          entry.teacherId === selectedTeacherId &&
+          normalizeSlotText(entry.day) === normalizedSelectedDay &&
+          selectedPeriods.includes(entry.period)
+      )
+      .sort(
+        (a, b) =>
+          a.period - b.period ||
+          a.className.localeCompare(b.className, undefined, {
+            numeric: true,
+          })
+      )
+  }, [selectedTeacherId, normalizedSelectedDay, timetables, selectedPeriods])
+
+  const affectedReliefDuties = useMemo(() => {
+    if (!selectedTeacherId || !validDate) return []
+    return assignments
+      .filter(
+        (assignment) =>
+          assignment.reliefTeacherId === selectedTeacherId &&
+          assignment.date.trim() === cleanSelectedDate &&
+          selectedPeriods.includes(assignment.period)
+      )
+      .sort(
+        (a, b) =>
+          a.period - b.period ||
+          a.className.localeCompare(b.className, undefined, {
+            numeric: true,
+          })
+      )
+  }, [
+    selectedTeacherId,
+    validDate,
+    assignments,
+    cleanSelectedDate,
+    selectedPeriods,
+  ])
+
+  const existingAssignments = useMemo(() => {
+    if (!selectedTeacherId || !validDate) return []
+    return assignments
+      .filter(
+        (assignment) =>
+          assignment.absentTeacherId === selectedTeacherId &&
+          assignment.date.trim() === cleanSelectedDate &&
+          selectedPeriods.includes(assignment.period)
+      )
+      .sort(
+        (a, b) =>
+          a.period - b.period ||
+          a.className.localeCompare(b.className, undefined, {
+            numeric: true,
+          })
+      )
+  }, [
+    selectedTeacherId,
+    validDate,
+    assignments,
+    cleanSelectedDate,
+    selectedPeriods,
+  ])
+
+  const lessonsNeedingRelief = useMemo(
+    () =>
+      affectedLessons.filter((lesson) => {
+        const normalizedClass = normalizeSlotText(lesson.className)
+        return !existingAssignments.some(
+          (assignment) =>
+            assignment.period === lesson.period &&
+            normalizeSlotText(assignment.className) === normalizedClass &&
+            assignment.absentTeacherId === selectedTeacherId
         )
-      : []
+      }),
+    [affectedLessons, existingAssignments, selectedTeacherId]
+  )
 
-  const affectedLessons =
-    selectedTeacherId && normalizedSelectedDay
-      ? timetables
-          .filter(
-            (entry) =>
-              entry.teacherId === selectedTeacherId &&
-              normalizeSlotText(entry.day) === normalizedSelectedDay &&
-              selectedPeriods.includes(entry.period)
-          )
-          .sort(
-            (a, b) =>
-              a.period - b.period ||
-              a.className.localeCompare(b.className, undefined, {
-                numeric: true,
-              })
-          )
-      : []
-
-  const affectedReliefDuties =
-    selectedTeacherId && validDate
-      ? assignments
-          .filter(
-            (assignment) =>
-              assignment.reliefTeacherId === selectedTeacherId &&
-              assignment.date.trim() === selectedDate.trim() &&
-              selectedPeriods.includes(assignment.period)
-          )
-          .sort(
-            (a, b) =>
-              a.period - b.period ||
-              a.className.localeCompare(b.className, undefined, {
-                numeric: true,
-              })
-          )
-      : []
-
-  const existingAssignments =
-    selectedTeacherId && validDate
-      ? assignments
-          .filter(
-            (assignment) =>
-              assignment.absentTeacherId === selectedTeacherId &&
-              assignment.date.trim() === selectedDate.trim() &&
-              selectedPeriods.includes(assignment.period)
-          )
-          .sort(
-            (a, b) =>
-              a.period - b.period ||
-              a.className.localeCompare(b.className, undefined, {
-                numeric: true,
-              })
-          )
-      : []
-
-  const lessonsNeedingRelief = affectedLessons.filter((lesson) => {
-    const normalizedClass = normalizeSlotText(lesson.className)
-    return !existingAssignments.some(
-      (assignment) =>
-        assignment.period === lesson.period &&
-        normalizeSlotText(assignment.className) === normalizedClass &&
-        assignment.absentTeacherId === selectedTeacherId
-    )
-  })
+  const splitSlotKeys = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (!normalizedSelectedDay) return new Set<string>()
+    for (const entry of timetables) {
+      if (normalizeSlotText(entry.day) !== normalizedSelectedDay) continue
+      const key = `${entry.period}:${normalizeSlotText(entry.className)}`
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    const split = new Set<string>()
+    counts.forEach((count, key) => {
+      if (count > 1) split.add(key)
+    })
+    return split
+  }, [timetables, normalizedSelectedDay])
 
   function isSplitPeriodSlot(className: string, period: number): boolean {
-    if (!normalizedSelectedDay) return false
-    const normalizedClass = normalizeSlotText(className)
-    return (
-      timetables.filter(
-        (entry) =>
-          normalizeSlotText(entry.day) === normalizedSelectedDay &&
-          entry.period === period &&
-          normalizeSlotText(entry.className) === normalizedClass
-      ).length > 1
-    )
+    return splitSlotKeys.has(`${period}:${normalizeSlotText(className)}`)
   }
 
-  // Preview the selected teacher as absent before the record is saved.
-  const previewAbsences: Absence[] =
-    selectedTeacherId && validDate
-      ? [
-          ...absences,
-          {
-            id: "preview-unplanned-absence",
-            teacherId: selectedTeacherId,
-            date: selectedDate,
-            reason,
-            absentPeriods: selectedPeriods,
-          },
-        ]
-      : absences
+  const previewAbsences: Absence[] = useMemo(
+    () =>
+      selectedTeacherId && validDate
+        ? [
+            ...absences,
+            {
+              id: "preview-unplanned-absence",
+              teacherId: selectedTeacherId,
+              date: selectedDate,
+              reason,
+              absentPeriods: selectedPeriods,
+            },
+          ]
+        : absences,
+    [selectedTeacherId, validDate, absences, selectedDate, reason, selectedPeriods]
+  )
 
   function suggestionOptions(
     key: string,
@@ -264,7 +276,6 @@ export default function UnplannedReliefs() {
     excludeAssignmentId?: string
   ) {
     if (!validDate) return []
-
     const otherAssignments = excludeAssignmentId
       ? assignments.filter(
           (assignment) => assignment.id !== excludeAssignmentId
@@ -275,10 +286,10 @@ export default function UnplannedReliefs() {
       chosenTeachers
     )
       .filter(
-        ([selectionKey, teacherId]) =>
-          selectionKey !== key && Boolean(teacherId)
+        ([selectionKey, chosenId]) =>
+          selectionKey !== key && Boolean(chosenId)
       )
-      .flatMap(([selectionKey, teacherId]) => {
+      .flatMap(([selectionKey, chosenId]) => {
         const lesson = lessonsNeedingRelief.find(
           (item) => `lesson:${item.id}` === selectionKey
         )
@@ -286,7 +297,6 @@ export default function UnplannedReliefs() {
           (item) => `replacement:${item.id}` === selectionKey
         )
         if (!lesson && !duty) return []
-
         return [
           {
             id: `preview:${selectionKey}`,
@@ -295,7 +305,7 @@ export default function UnplannedReliefs() {
             className: lesson?.className ?? duty!.className,
             subject: lesson?.subject ?? duty!.subject,
             absentTeacherId: lesson?.teacherId ?? duty!.absentTeacherId,
-            reliefTeacherId: teacherId,
+            reliefTeacherId: chosenId,
           },
         ]
       })
@@ -307,39 +317,27 @@ export default function UnplannedReliefs() {
       previewAbsences,
       [...otherAssignments, ...plannedAssignments],
       lifetimeCounts,
-      unavailabilities
+      unavailabilities,
+      deactivations
     ).filter((option) => option.teacher.id !== selectedTeacherId)
   }
 
   async function refreshSchoolData() {
-    const [
-      teacherData,
-      timetableData,
-      absenceData,
-      assignmentData,
-      countsData,
-      unavailabilityData,
-    ] = await Promise.all([
-      fetchTeachers(),
-      fetchTimetables(),
+    const [coreSnapshot, absenceData, assignmentData] = await Promise.all([
+      refreshCoreData(true),
       fetchAbsences(),
       fetchReliefAssignments(),
-      fetchSchoolReliefCounts(),
-      fetchTeacherUnavailabilities(),
     ])
-    setTeachers(teacherData)
-    setTimetables(timetableData)
     setAbsences(absenceData)
     setAssignments(assignmentData)
-    setLifetimeCounts(countsData)
-    setUnavailabilities(unavailabilityData)
     return {
-      teacherData,
-      timetableData,
+      teacherData: coreSnapshot.teachers,
+      timetableData: coreSnapshot.timetables,
       absenceData,
       assignmentData,
-      countsData,
-      unavailabilityData,
+      countsData: coreSnapshot.lifetimeCounts,
+      unavailabilityData: coreSnapshot.unavailabilities,
+      deactivationData: coreSnapshot.deactivations,
     }
   }
 
@@ -348,7 +346,6 @@ export default function UnplannedReliefs() {
     setSaveMessage("")
     setSaveStatusType("")
     setError("")
-
     if (!selectedTeacherId || !validDate || selectedPeriods.length === 0) {
       setSaveStatusType("error")
       setSaveMessage(
@@ -385,7 +382,7 @@ export default function UnplannedReliefs() {
       plannedLessons.length -
       plannedReplacements.length
 
-    const message =
+    const confirmMessage =
       `Record the absence for ${selectedTeacher?.name ?? "this teacher"} on ${selectedDate} ` +
       `(periods ${selectedPeriods.join(", ")})?\n\n` +
       `New relief assignments: ${plannedLessons.length}\n` +
@@ -393,7 +390,7 @@ export default function UnplannedReliefs() {
       `Duties still without a selected substitute: ${unassignedCount}\n\n` +
       `Only selected substitutes will be assigned. Continue?`
 
-    if (!window.confirm(message)) return
+    if (!window.confirm(confirmMessage)) return
 
     setSaving(true)
     let absenceSaved = false
@@ -412,7 +409,6 @@ export default function UnplannedReliefs() {
 
       const day = getDayName(selectedDate)
       const normalizedDay = normalizeSlotText(day)
-
       const liveLessons = fresh.timetableData.filter(
         (entry) =>
           entry.teacherId === selectedTeacherId &&
@@ -422,7 +418,7 @@ export default function UnplannedReliefs() {
       const liveDuties = fresh.assignmentData.filter(
         (assignment) =>
           assignment.reliefTeacherId === selectedTeacherId &&
-          assignment.date.trim() === selectedDate.trim() &&
+          assignment.date.trim() === cleanSelectedDate &&
           selectedPeriods.includes(assignment.period)
       )
 
@@ -449,7 +445,7 @@ export default function UnplannedReliefs() {
         )
         const alreadyAssigned = fresh.assignmentData.some(
           (a) =>
-            a.date.trim() === selectedDate.trim() &&
+            a.date.trim() === cleanSelectedDate &&
             a.period === item.period &&
             normalizeSlotText(a.className) === normalizedClass &&
             a.absentTeacherId === item.absentTeacherId
@@ -483,9 +479,9 @@ export default function UnplannedReliefs() {
           preview,
           [...fresh.assignmentData, ...reserved],
           fresh.countsData,
-          fresh.unavailabilityData
+          fresh.unavailabilityData,
+          fresh.deactivationData
         ).some((candidate) => candidate.teacher.id === item.reliefTeacherId)
-
         if (!eligible) {
           throw new Error(
             `Selected substitute is unavailable for ${item.className}, period ${item.period}.`
@@ -511,9 +507,9 @@ export default function UnplannedReliefs() {
             ...reserved,
           ],
           fresh.countsData,
-          fresh.unavailabilityData
+          fresh.unavailabilityData,
+          fresh.deactivationData
         ).some((candidate) => candidate.teacher.id === item.newTeacherId)
-
         if (!eligible) {
           throw new Error(
             `Selected replacement is unavailable for ${a.className}, period ${a.period}.`
@@ -648,11 +644,14 @@ export default function UnplannedReliefs() {
     )
   }
 
+  const loading = coreLoading || dailyLoading
+  const combinedError = error || coreError
+
   return (
     <section className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold text-cyan-400">
-          Unplanned Absences & Relief
+          Unplanned Absences &amp; Relief
         </h1>
         <p className="mt-2 text-slate-400">
           Record unexpected teacher absences and arrange suitable relief
@@ -660,100 +659,89 @@ export default function UnplannedReliefs() {
         </p>
       </div>
 
-      {loading && (
-        <div className="rounded-xl border border-slate-700 bg-slate-800 p-6">
-          <p className="text-slate-400">Loading school data...</p>
-        </div>
-      )}
-
-      {error && (
+      {combinedError && (
         <div
           role="alert"
-          className="rounded-xl border border-red-800 bg-red-950/40 p-5"
+          className="rounded-xl border border-red-800 bg-red-950/40 p-4 text-sm text-red-300"
         >
-          <p className="text-red-300">{error}</p>
+          {combinedError}
         </div>
       )}
 
-      {!loading && !error && (
+      {loading ? (
+        <p className="text-sm text-slate-400">Loading school data...</p>
+      ) : (
         <>
-          <div className="rounded-xl border border-slate-700 bg-slate-800 p-6">
+          <div className="grid gap-4 rounded-xl border border-slate-700 bg-slate-800 p-6 md:grid-cols-2">
             <div>
-              <h2 className="text-xl font-semibold text-white">
-                Record an Unplanned Absence
-              </h2>
-              <p className="mt-2 text-sm text-slate-400">
-                Select the unavailable teacher, date, and affected periods.
-              </p>
-            </div>
-
-            <div className="mt-6 grid gap-5 md:grid-cols-2">
-              <label className="block text-sm text-slate-300">
+              <label
+                htmlFor="unplanned-teacher"
+                className="block text-sm font-medium text-slate-300"
+              >
                 Teacher
-                <select
-                  disabled={saving}
-                  value={selectedTeacherId}
-                  onChange={(event) => {
-                    setSelectedTeacherId(event.target.value)
-                    clearSelectionFeedback()
-                  }}
-                  className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-900 p-3 text-white"
-                >
-                  <option value="">Select a teacher</option>
-                  {teachers
-                    .filter((teacher) => teacher.active)
-                    .sort((a, b) => a.name.localeCompare(b.name))
-                    .map((teacher) => (
-                      <option key={teacher.id} value={teacher.id}>
-                        {teacher.name}
-                      </option>
-                    ))}
-                </select>
               </label>
-
-              <label className="block text-sm text-slate-300">
-                Date
-                <input
-                  type="date"
-                  disabled={saving}
-                  value={selectedDate}
-                  onChange={(event) => {
-                    setSelectedDate(event.target.value)
-                    clearSelectionFeedback()
-                  }}
-                  className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-900 p-3 text-white"
-                />
-              </label>
+              <select
+                id="unplanned-teacher"
+                value={selectedTeacherId}
+                disabled={saving}
+                onChange={(event) => {
+                  clearSelectionFeedback()
+                  setSelectedTeacherId(event.target.value)
+                }}
+                className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-white"
+              >
+                <option value="">Select an active teacher</option>
+                {sortedActiveTeachers.map((teacher) => (
+                  <option key={teacher.id} value={teacher.id}>
+                    {teacher.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
-            <div className="mt-6">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-sm text-slate-300">Affected Periods</p>
+            <div>
+              <label
+                htmlFor="unplanned-date"
+                className="block text-sm font-medium text-slate-300"
+              >
+                Absence Date {selectedDay ? `(${selectedDay})` : ""}
+              </label>
+              <input
+                id="unplanned-date"
+                type="date"
+                value={selectedDate}
+                disabled={saving}
+                onChange={(event) => {
+                  clearSelectionFeedback()
+                  setSelectedDate(event.target.value)
+                }}
+                className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-white"
+              />
+            </div>
+
+            <div className="md:col-span-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-medium text-slate-300">
+                  Absent Periods
+                </span>
                 <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => selectPeriodPreset("full")}
-                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 hover:border-cyan-500"
-                  >
-                    Full Day
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => selectPeriodPreset("first")}
-                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 hover:border-cyan-500"
-                  >
-                    First Half (P1–P4)
-                  </button>
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={() => selectPeriodPreset("second")}
-                    className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-1.5 text-xs text-slate-300 hover:border-cyan-500"
-                  >
-                    Second Half (P5–P8)
-                  </button>
+                  {[
+                    { id: "full", label: "Full Day (1–8)" },
+                    { id: "first", label: "First Half (1–4)" },
+                    { id: "second", label: "Second Half (5–8)" },
+                  ].map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      disabled={saving}
+                      onClick={() =>
+                        selectPeriodPreset(preset.id as PeriodPreset)
+                      }
+                      className="rounded-lg border border-slate-600 bg-slate-900 px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-700"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
                 </div>
               </div>
 
@@ -767,10 +755,10 @@ export default function UnplannedReliefs() {
                       disabled={saving}
                       aria-pressed={selected}
                       onClick={() => togglePeriod(period)}
-                      className={`rounded-lg border px-3 py-2 text-sm font-medium transition-colors ${
+                      className={`rounded-lg border py-2.5 text-sm font-semibold transition-colors ${
                         selected
-                          ? "border-cyan-400 bg-cyan-500/20 text-cyan-300"
-                          : "border-slate-700 bg-slate-900 text-slate-400 hover:border-slate-500"
+                          ? "border-cyan-400 bg-cyan-500 text-slate-950"
+                          : "border-slate-600 bg-slate-900 text-slate-300 hover:bg-slate-700"
                       }`}
                     >
                       P{period}
@@ -780,66 +768,65 @@ export default function UnplannedReliefs() {
               </div>
             </div>
 
-            {overlappingUnavailPeriods.length > 0 && (
-              <p className="mt-4 rounded-lg border border-amber-600/50 bg-amber-950/40 p-3 text-xs text-amber-300">
-                Note: This teacher already has period-level unavailability on{" "}
-                {selectedDate} for{" "}
-                {overlappingUnavailPeriods.map((p) => `P${p}`).join(", ")}.
-                Recording an absence is still required if scheduled classes need
-                relief cover.
-              </p>
-            )}
-
-            <label className="mt-6 block text-sm text-slate-300">
-              Reason (Optional)
+            <div className="md:col-span-2">
+              <label
+                htmlFor="unplanned-reason"
+                className="block text-sm font-medium text-slate-300"
+              >
+                Reason (Optional)
+              </label>
               <input
+                id="unplanned-reason"
                 type="text"
-                disabled={saving}
                 value={reason}
-                onChange={(event) => setReason(event.target.value)}
-                placeholder="e.g., Sudden illness, emergency leave"
-                className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-900 p-3 text-white"
+                disabled={saving}
+                onChange={(event) => {
+                  setReason(event.target.value)
+                  setSaveMessage("")
+                  setSaveStatusType("")
+                }}
+                placeholder="Urgent personal leave, official duty..."
+                className="mt-2 w-full rounded-lg border border-slate-600 bg-slate-950 p-3 text-white"
               />
-            </label>
+            </div>
           </div>
+
+          {overlappingUnavailPeriods.length > 0 && (
+            <div className="rounded-xl border border-amber-700 bg-amber-950/20 p-4 text-sm text-amber-200">
+              This teacher already has period unavailability recorded for P
+              {overlappingUnavailPeriods.join(", P")} on {selectedDate}. Recording
+              this absence will generate relief needs for any scheduled lessons
+              in those periods.
+            </div>
+          )}
 
           {selectedTeacherId && validDate && (
             <div className="space-y-6">
-              <div>
-                <h2 className="text-xl font-semibold text-white">
-                  Affected Duties & Relief Preview
-                </h2>
-                <p className="mt-2 text-sm text-slate-400">
-                  Preview for {selectedTeacher?.name} on {selectedDate} (
-                  {selectedDay}).
-                </p>
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-3">
+              <div className="grid gap-4 md:grid-cols-3">
                 {[
                   {
-                    label: "Lessons Needing Relief",
-                    count: lessonsNeedingRelief.length,
-                    color: "text-amber-400",
+                    label: "Scheduled Lessons Needing Relief",
+                    value: lessonsNeedingRelief.length,
+                    color: "text-amber-300",
                   },
                   {
-                    label: "Existing Relief Duties Affected",
-                    count: affectedReliefDuties.length,
-                    color: "text-red-400",
+                    label: "Existing Relief Duties to Replace",
+                    value: affectedReliefDuties.length,
+                    color: "text-red-300",
                   },
                   {
-                    label: "Already Assigned Lessons",
-                    count: existingAssignments.length,
-                    color: "text-cyan-400",
+                    label: "Lessons Already Covered",
+                    value: existingAssignments.length,
+                    color: "text-cyan-300",
                   },
-                ].map((item) => (
+                ].map((stat) => (
                   <div
-                    key={item.label}
+                    key={stat.label}
                     className="rounded-xl border border-slate-700 bg-slate-800 p-5"
                   >
-                    <p className="text-sm text-slate-400">{item.label}</p>
-                    <p className={`mt-2 text-3xl font-bold ${item.color}`}>
-                      {item.count}
+                    <p className="text-sm text-slate-400">{stat.label}</p>
+                    <p className={`mt-2 text-2xl font-bold ${stat.color}`}>
+                      {stat.value}
                     </p>
                   </div>
                 ))}
@@ -936,8 +923,8 @@ export default function UnplannedReliefs() {
                 ) : (
                   <div className="mt-4 space-y-3">
                     {existingAssignments.map((assignment) => {
-                      const reliefTeacher = teachers.find(
-                        (teacher) => teacher.id === assignment.reliefTeacherId
+                      const reliefTeacher = teacherMap.get(
+                        assignment.reliefTeacherId
                       )
                       const conflicted = isReliefConflict(
                         assignment.reliefTeacherId,
@@ -948,7 +935,8 @@ export default function UnplannedReliefs() {
                         assignments,
                         assignment.id,
                         unavailabilities,
-                        teachers
+                        teachers,
+                        deactivations
                       )
                       return (
                         <div
@@ -995,7 +983,7 @@ export default function UnplannedReliefs() {
 
           <div className="rounded-xl border border-cyan-900 bg-slate-800 p-6">
             <h2 className="text-lg font-semibold text-white">
-              Confirm Unplanned Absence & Relief
+              Confirm Unplanned Absence &amp; Relief
             </h2>
             <p className="mt-2 text-sm text-slate-400">
               The absence will be recorded even when some lessons have no
@@ -1017,6 +1005,7 @@ export default function UnplannedReliefs() {
             >
               {saving ? "Saving and verifying..." : "Confirm & Save"}
             </button>
+
             {saveMessage && (
               <p
                 role={saveStatusType === "error" ? "alert" : "status"}

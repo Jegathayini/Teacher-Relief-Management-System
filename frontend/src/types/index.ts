@@ -49,3 +49,34 @@ export type Period = {
   startTime: string
   endTime: string
 }
+
+export type DeactivationPeriodType = "date_range" | "month" | "annual"
+
+export type TeacherDeactivationOverride = {
+  id: string
+  deactivationId: string
+  timetableEntryId: string
+  absentTeacherId: string
+  substituteTeacherId: string
+  day: string
+  period: number
+  className: string
+  subject: string
+  startDate: string
+  endDate: string
+  active: boolean
+}
+
+export type TeacherDeactivation = {
+  id: string
+  teacherId: string
+  periodType: DeactivationPeriodType
+  startDate: string
+  endDate: string
+  monthLabel: string
+  reason: string
+  active: boolean
+  createdAt: string
+  reactivatedAt: string | null
+  overrides: TeacherDeactivationOverride[]
+}

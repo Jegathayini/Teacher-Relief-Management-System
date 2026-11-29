@@ -1,16 +1,17 @@
-import { jsPDF } from "jspdf"
 import type { ReliefAssignment, Teacher } from "../types"
 import { getDayName, isValidIsoDate } from "./reliefEngine"
 
 const DEFAULT_SCHOOL_NAME = "School Administration"
 
-export function downloadDailyReliefPdf(
+export async function downloadDailyReliefPdf(
   date: string,
   assignments: ReliefAssignment[],
   teachers: Teacher[],
   schoolName = DEFAULT_SCHOOL_NAME
-): void {
+): Promise<void> {
   if (!isValidIsoDate(date)) throw new Error("Select a valid date.")
+
+  const { jsPDF } = await import("jspdf")
 
   const dayName = getDayName(date)
   const pdf = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" })

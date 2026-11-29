@@ -1,54 +1,34 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import {
   createCloudClass,
   createCloudGrade,
   deleteCloudClass,
   deleteCloudGrade,
-  fetchCloudConfiguration,
+  fetchSchoolConfiguration,
 } from "../services/api"
-import type { CloudSchoolConfiguration } from "../services/api"
+import { useSchoolData } from "../context/SchoolDataContext"
 
 export default function GradeClassManager() {
-  const [configuration, setConfiguration] =
-    useState<CloudSchoolConfiguration>({
-      grades: [],
-      classes: [],
-    })
+  const {
+    schoolConfig,
+    setSchoolConfig,
+    loading: coreLoading,
+  } = useSchoolData()
   const [gradeName, setGradeName] = useState("")
   const [selectedGrade, setSelectedGrade] = useState("")
   const [section, setSection] = useState("")
-  const [loading, setLoading] = useState(true)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
   const [message, setMessage] = useState("")
   const mountedRef = useRef(true)
 
-  const loadConfiguration = useCallback(async () => {
-    try {
-      const result = await fetchCloudConfiguration()
-      if (!mountedRef.current) return
-      setConfiguration(result)
-      setError("")
-    } catch (err) {
-      if (!mountedRef.current) return
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to load school configuration."
-      )
-    } finally {
-      if (mountedRef.current) setLoading(false)
-    }
-  }, [])
-
   useEffect(() => {
     mountedRef.current = true
-    void loadConfiguration()
     return () => {
       mountedRef.current = false
     }
-  }, [loadConfiguration])
+  }, [])
 
   async function runAction(
     action: () => Promise<unknown>,
@@ -60,10 +40,10 @@ export default function GradeClassManager() {
     setMessage("")
     try {
       await action()
-      await loadConfiguration()
-      if (mountedRef.current) {
-        setMessage(successMessage)
-      }
+      const updated = await fetchSchoolConfiguration()
+      if (!mountedRef.current) return true
+      setSchoolConfig(updated)
+      setMessage(successMessage)
       return true
     } catch (err) {
       if (mountedRef.current) {
@@ -81,8 +61,7 @@ export default function GradeClassManager() {
     event.preventDefault()
     const name = gradeName.trim()
     if (!name) return
-
-    const duplicate = configuration.grades.some(
+    const duplicate = schoolConfig.grades.some(
       (grade) => grade.name.trim().toLowerCase() === name.toLowerCase()
     )
     if (duplicate) {
@@ -90,7 +69,6 @@ export default function GradeClassManager() {
       setMessage("")
       return
     }
-
     const success = await runAction(
       () => createCloudGrade(name),
       "Grade added successfully."
@@ -102,21 +80,19 @@ export default function GradeClassManager() {
     event.preventDefault()
     const division = section.trim()
     if (!selectedGrade || !division) return
-
-    const duplicate = configuration.classes.some(
+    const duplicate = schoolConfig.classes.some(
       (schoolClass) =>
-        schoolClass.grade_id === selectedGrade &&
+        schoolClass.gradeId === selectedGrade &&
         schoolClass.section.trim().toLowerCase() === division.toLowerCase()
     )
     if (duplicate) {
       const gradeLabel =
-        configuration.grades.find((g) => g.id === selectedGrade)?.name ??
+        schoolConfig.grades.find((g) => g.id === selectedGrade)?.name ??
         "selected grade"
       setError(`Class "${gradeLabel} ${division}" already exists.`)
       setMessage("")
       return
     }
-
     const success = await runAction(
       () => createCloudClass(selectedGrade, division),
       "Class added successfully."
@@ -148,6 +124,8 @@ export default function GradeClassManager() {
       "Class deleted successfully."
     )
   }
+
+  const loading = coreLoading && schoolConfig.grades.length === 0
 
   return (
     <section className="space-y-5 rounded-xl border border-slate-700 bg-slate-800 p-5">
@@ -237,7 +215,7 @@ export default function GradeClassManager() {
                 className="w-full rounded-lg border border-slate-600 bg-slate-900 p-3 text-white"
               >
                 <option value="">Select grade</option>
-                {configuration.grades.map((grade) => (
+                {schoolConfig.grades.map((grade) => (
                   <option key={grade.id} value={grade.id}>
                     {grade.name}
                   </option>
@@ -274,10 +252,10 @@ export default function GradeClassManager() {
           <div className="grid gap-5 lg:grid-cols-2">
             <div className="rounded-lg bg-slate-900 p-4">
               <h3 className="mb-3 font-semibold text-white">
-                Grades ({configuration.grades.length})
+                Grades ({schoolConfig.grades.length})
               </h3>
               <div className="space-y-2">
-                {configuration.grades.map((grade) => (
+                {schoolConfig.grades.map((grade) => (
                   <div
                     key={grade.id}
                     className="flex items-center justify-between gap-3 rounded-lg bg-slate-800 p-3"
@@ -295,7 +273,7 @@ export default function GradeClassManager() {
                     </button>
                   </div>
                 ))}
-                {configuration.grades.length === 0 && (
+                {schoolConfig.grades.length === 0 && (
                   <p className="text-sm text-slate-500">
                     No grades added yet.
                   </p>
@@ -305,34 +283,30 @@ export default function GradeClassManager() {
 
             <div className="rounded-lg bg-slate-900 p-4">
               <h3 className="mb-3 font-semibold text-white">
-                Classes ({configuration.classes.length})
+                Classes ({schoolConfig.classes.length})
               </h3>
               <div className="space-y-2">
-                {configuration.classes.map((schoolClass) => {
-                  const grade = configuration.grades.find(
-                    (item) => item.id === schoolClass.grade_id
-                  )
-                  const name = `${grade?.name ?? "Grade"} ${schoolClass.section}`
-                  return (
-                    <div
-                      key={schoolClass.id}
-                      className="flex items-center justify-between gap-3 rounded-lg bg-slate-800 p-3"
+                {schoolConfig.classes.map((schoolClass) => (
+                  <div
+                    key={schoolClass.id}
+                    className="flex items-center justify-between gap-3 rounded-lg bg-slate-800 p-3"
+                  >
+                    <span className="text-sm text-slate-200">
+                      {schoolClass.name}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() =>
+                        void handleDeleteClass(schoolClass.id, schoolClass.name)
+                      }
+                      className="text-sm text-red-400 hover:text-red-300 disabled:opacity-40"
                     >
-                      <span className="text-sm text-slate-200">{name}</span>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          void handleDeleteClass(schoolClass.id, name)
-                        }
-                        className="text-sm text-red-400 hover:text-red-300 disabled:opacity-40"
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  )
-                })}
-                {configuration.classes.length === 0 && (
+                      Delete
+                    </button>
+                  </div>
+                ))}
+                {schoolConfig.classes.length === 0 && (
                   <p className="text-sm text-slate-500">
                     No classes added yet.
                   </p>

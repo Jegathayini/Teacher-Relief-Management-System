@@ -329,23 +329,46 @@ export function printTeacherReport(input: TeacherReportInput): void {
 </body>
 </html>`
 
-  const printWindow = window.open("", "_blank")
-  if (!printWindow) {
-    throw new Error("Please allow pop-ups to print the report.")
+  const existingFrame = document.getElementById("reliefms-print-frame")
+  if (existingFrame) {
+    existingFrame.remove()
   }
 
-  printWindow.document.open()
-  printWindow.document.write(html)
-  printWindow.document.close()
+  const iframe = document.createElement("iframe")
+  iframe.id = "reliefms-print-frame"
+  iframe.setAttribute("aria-hidden", "true")
+  iframe.style.position = "fixed"
+  iframe.style.right = "0"
+  iframe.style.bottom = "0"
+  iframe.style.width = "0"
+  iframe.style.height = "0"
+  iframe.style.border = "0"
+  iframe.srcdoc = html
+
+  let cleanedUp = false
+  const cleanup = () => {
+    if (cleanedUp) return
+    cleanedUp = true
+    window.setTimeout(() => {
+      iframe.remove()
+    }, 500)
+  }
 
   let printed = false
   const triggerPrint = () => {
-    if (printed || printWindow.closed) return
+    if (printed) return
     printed = true
-    printWindow.focus()
-    printWindow.print()
+    const win = iframe.contentWindow
+    if (!win) {
+      cleanup()
+      return
+    }
+    win.addEventListener("afterprint", cleanup, { once: true })
+    win.focus()
+    win.print()
+    window.setTimeout(cleanup, 60000)
   }
 
-  printWindow.addEventListener("load", triggerPrint, { once: true })
-  window.setTimeout(triggerPrint, 300)
+  iframe.addEventListener("load", triggerPrint, { once: true })
+  document.body.appendChild(iframe)
 }

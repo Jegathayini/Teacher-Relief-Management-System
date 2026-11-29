@@ -1,39 +1,44 @@
-import { useEffect, useState, useRef } from "react"
+import { useMemo, useRef, useState } from "react"
 import type { FormEvent } from "react"
 import {
-  fetchSchoolConfiguration,
   createTimetable,
-  fetchTimetables,
-  fetchTeachers,
   deleteTimetable,
   saveFreePeriod,
   fetchTimetableProgress,
-  fetchTeacherUnavailabilities,
 } from "../services/api"
-import type { SchoolClass, TimetableProgress } from "../services/api"
-import type {
-  Teacher,
-  TimetableEntry,
-  TeacherUnavailability,
-} from "../types"
+import type { TimetableProgress } from "../services/api"
+import type { TeacherUnavailability, TimetableEntry } from "../types"
+import { useSchoolData } from "../context/SchoolDataContext"
 import { updateTimetablePeriod } from "../services/timetableEditing"
-import { normalizeSlotText } from "../utils/reliefEngine"
+import {
+  getActiveDeactivationOverride,
+  isValidIsoDate,
+  normalizeSlotText,
+} from "../utils/reliefEngine"
 
 const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday"]
 const PERIODS = [1, 2, 3, 4, 5, 6, 7, 8]
 
+function getTodayIso(): string {
+  const now = new Date()
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(
+    now.getDate()
+  ).padStart(2, "0")}`
+}
+
 function Timetables() {
-  // Database state
-  const [teachers, setTeachers] = useState<Teacher[]>([])
-  const [databaseEntries, setDatabaseEntries] = useState<TimetableEntry[]>([])
-  const [schoolClasses, setSchoolClasses] = useState<SchoolClass[]>([])
-  const [unavailabilities, setUnavailabilities] = useState<
-    TeacherUnavailability[]
-  >([])
-  const [databaseStatus, setDatabaseStatus] = useState(
-    "Checking cloud database..."
-  )
-  const [loadError, setLoadError] = useState("")
+  const {
+    teachers,
+    timetables: databaseEntries,
+    schoolConfig,
+    unavailabilities,
+    deactivations,
+    loading,
+    connected,
+    error: coreError,
+    setTimetables: setDatabaseEntries,
+    refreshCoreData,
+  } = useSchoolData()
 
   // Selected teacher
   const [teacherId, setTeacherId] = useState("")
@@ -60,54 +65,26 @@ function Timetables() {
 
   // Table state
   const [filterDay, setFilterDay] = useState("All")
+  const [effectiveDate, setEffectiveDate] = useState(getTodayIso)
   const [tableError, setTableError] = useState("")
   const [tableSuccess, setTableSuccess] = useState("")
   const [isSaving, setIsSaving] = useState(false)
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
-  // Load school-scoped cloud data
-  useEffect(() => {
-    let mounted = true
-    async function loadDatabaseData() {
-      try {
-        const [
-          timetables,
-          databaseTeachers,
-          configuration,
-          loadedUnavailabilities,
-        ] = await Promise.all([
-          fetchTimetables(),
-          fetchTeachers(),
-          fetchSchoolConfiguration(),
-          fetchTeacherUnavailabilities(),
-        ])
-        if (!mounted) return
-        setDatabaseEntries(timetables)
-        setTeachers(databaseTeachers)
-        setSchoolClasses(configuration.classes)
-        setUnavailabilities(loadedUnavailabilities)
-        setDatabaseStatus("Connected to Supabase")
-        setLoadError("")
-      } catch (err) {
-        console.error("Cloud API error:", err)
-        if (!mounted) return
-        setDatabaseStatus("Cloud connection failed")
-        setLoadError(
-          err instanceof Error
-            ? err.message
-            : "Unable to load timetables from Supabase."
-        )
-      }
-    }
-    void loadDatabaseData()
-    return () => {
-      mounted = false
-    }
-  }, [])
+  const databaseStatus = loading
+    ? "Checking cloud database..."
+    : connected
+      ? "Connected to Supabase"
+      : "Cloud connection failed"
 
-  // Derived values
+  const teacherNameMap = useMemo(
+    () => new Map(teachers.map((teacher) => [teacher.id, teacher.name])),
+    [teachers]
+  )
+
   const currentDay = DAYS[Math.floor(currentStep / 8)]
   const currentPeriod = PERIODS[currentStep % 8]
+
   const currentLesson = databaseEntries.find(
     (entry) =>
       entry.teacherId === teacherId &&
@@ -136,8 +113,8 @@ function Timetables() {
       completedSlots.add(`${matchedDay}:${item.period}`)
     }
   }
-
   const completedCount = teacherId ? completedSlots.size : 0
+
   const currentSavedPeriod = currentLesson
     ? { day: currentDay, period: currentPeriod, status: "LESSON" as const }
     : savedProgress.find(
@@ -146,33 +123,59 @@ function Timetables() {
           item.period === currentPeriod
       )
 
-  const availableClassNames = Array.from(
-    new Set([
-      ...schoolClasses.map((item) => item.name),
-      ...databaseEntries.map((item) => item.className),
-    ])
-  ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+  const availableClassNames = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...schoolConfig.classes.map((item) => item.name),
+          ...databaseEntries.map((item) => item.className),
+        ])
+      ).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })),
+    [schoolConfig.classes, databaseEntries]
+  )
 
-  const activeTeachers = teachers.filter((teacher) => teacher.active)
+  const activeTeachers = useMemo(
+    () => teachers.filter((teacher) => teacher.active),
+    [teachers]
+  )
   const selectedTeacher = teachers.find((teacher) => teacher.id === teacherId)
 
-  const visibleEntries = [...databaseEntries]
-    .filter(
-      (entry) =>
-        filterDay === "All" ||
-        normalizeSlotText(entry.day) === normalizeSlotText(filterDay)
-    )
-    .sort((a, b) => {
-      const dayDifference = DAYS.indexOf(a.day) - DAYS.indexOf(b.day)
-      if (dayDifference !== 0) return dayDifference
-      if (a.period !== b.period) return a.period - b.period
-      return a.className.localeCompare(b.className, undefined, { numeric: true })
+  const visibleEntries = useMemo(
+    () =>
+      [...databaseEntries]
+        .filter(
+          (entry) =>
+            filterDay === "All" ||
+            normalizeSlotText(entry.day) === normalizeSlotText(filterDay)
+        )
+        .sort((a, b) => {
+          const dayDifference = DAYS.indexOf(a.day) - DAYS.indexOf(b.day)
+          if (dayDifference !== 0) return dayDifference
+          if (a.period !== b.period) return a.period - b.period
+          return a.className.localeCompare(b.className, undefined, {
+            numeric: true,
+          })
+        }),
+    [databaseEntries, filterDay]
+  )
+
+  const splitSlotKeys = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const entry of databaseEntries) {
+      const key = `${normalizeSlotText(entry.day)}:${entry.period}:${normalizeSlotText(
+        entry.className
+      )}`
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    const split = new Set<string>()
+    counts.forEach((count, key) => {
+      if (count > 1) split.add(key)
     })
+    return split
+  }, [databaseEntries])
 
   function getTeacherName(id: string) {
-    return (
-      teachers.find((teacher) => teacher.id === id)?.name ?? "Unknown Teacher"
-    )
+    return teacherNameMap.get(id) ?? "Unknown Teacher"
   }
 
   function findClassPeers(
@@ -210,9 +213,10 @@ function Timetables() {
   }
 
   function isSplitPeriodEntry(entry: TimetableEntry): boolean {
-    return (
-      findClassPeers(entry.className, entry.day, entry.period, entry.teacherId)
-        .length > 0
+    return splitSlotKeys.has(
+      `${normalizeSlotText(entry.day)}:${entry.period}:${normalizeSlotText(
+        entry.className
+      )}`
     )
   }
 
@@ -239,7 +243,7 @@ function Timetables() {
     setTableSuccess("")
   }
 
-  // Teacher selection and resume saved progress
+  // Teacher selection and resume saved progress without redundant fetchTimetables()
   async function handleTeacherChange(id: string) {
     const requestId = ++progressRequestId.current
     const teacher = teachers.find((item) => item.id === id)
@@ -264,16 +268,12 @@ function Timetables() {
 
     setIsLoadingProgress(true)
     try {
-      const [progress, latestEntries] = await Promise.all([
-        fetchTimetableProgress(id),
-        fetchTimetables(),
-      ])
+      const progress = await fetchTimetableProgress(id)
       if (requestId !== progressRequestId.current) return
       setSavedProgress(progress)
-      setDatabaseEntries(latestEntries)
 
       const occupiedSlots = new Set<string>()
-      for (const entry of latestEntries) {
+      for (const entry of databaseEntries) {
         const matchedDay = DAYS.find(
           (d) => normalizeSlotText(d) === normalizeSlotText(entry.day)
         )
@@ -309,7 +309,6 @@ function Timetables() {
     }
   }
 
-  // Wizard navigation
   function handleNext() {
     setCurrentStep((previous) => Math.min(previous + 1, 39))
     setShowLessonForm(false)
@@ -338,10 +337,9 @@ function Timetables() {
     setWizardSuccess("")
   }
 
-  // Save Free Period
   async function handleFreePeriod() {
     if (!teacherId || isSaving) return
-    if (databaseStatus !== "Connected to Supabase") {
+    if (!connected) {
       setWizardError("Connect to Supabase before saving.")
       return
     }
@@ -398,10 +396,9 @@ function Timetables() {
     }
   }
 
-  // Save Wizard Lesson
   async function handleSaveLesson() {
     if (!teacherId || isSaving) return
-    if (databaseStatus !== "Connected to Supabase") {
+    if (!connected) {
       setWizardError("Connect to Supabase before saving.")
       return
     }
@@ -458,20 +455,12 @@ function Timetables() {
           status: "LESSON",
         },
       ])
-
       if (savedEntry) {
         setDatabaseEntries((previous) => [
           ...previous.filter((item) => item.id !== savedEntry.id),
           savedEntry,
         ])
       }
-
-      try {
-        setDatabaseEntries(await fetchTimetables())
-      } catch (refreshError) {
-        console.error("Timetable refresh failed:", refreshError)
-      }
-
       setShowLessonForm(false)
       setIsEditingLesson(false)
       setWizardClass("")
@@ -488,16 +477,14 @@ function Timetables() {
     }
   }
 
-  // Manual timetable entry
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (isSaving) return
     setManualError("")
     setManualSuccess("")
-
     const cleanClass = className.trim()
     const cleanSubject = subject.trim()
-    if (databaseStatus !== "Connected to Supabase") {
+    if (!connected) {
       setManualError("Connect to Supabase before adding a timetable entry.")
       return
     }
@@ -548,11 +535,6 @@ function Timetables() {
         period,
       })
       setDatabaseEntries((previous) => [...previous, savedEntry])
-      try {
-        setDatabaseEntries(await fetchTimetables())
-      } catch (refreshError) {
-        console.error("Timetable refresh failed:", refreshError)
-      }
       setClassName("")
       if (savedEntry.teacherId === teacherId) {
         setSavedProgress((previous) => [
@@ -578,7 +560,6 @@ function Timetables() {
     }
   }
 
-  // Delete timetable entry
   async function handleDelete(id: string) {
     if (deletingId !== null) return
     const entry = databaseEntries.find((item) => item.id === id)
@@ -611,11 +592,7 @@ function Timetables() {
         )
       }
       setTableSuccess("Timetable entry removed from Supabase successfully.")
-      try {
-        setDatabaseEntries(await fetchTimetables())
-      } catch (refreshError) {
-        console.error("Timetable refresh failed:", refreshError)
-      }
+      await refreshCoreData(true)
     } catch (deleteError) {
       setTableError(
         deleteError instanceof Error
@@ -627,49 +604,50 @@ function Timetables() {
     }
   }
 
+  const validEffectiveDate = isValidIsoDate(effectiveDate)
+
   return (
     <section className="space-y-6">
-      {/* Page Heading */}
-      <div>
-        <h1 className="text-2xl font-bold text-cyan-400">
-          Timetable Management
-        </h1>
-        <p className="mt-1 text-slate-400">
-          Manage weekly lessons, split-class groups, and teacher scheduling
-          conflicts.
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <span
-            role="status"
-            className="rounded-lg bg-slate-800 px-3 py-2 text-sm text-cyan-400"
-          >
-            {databaseStatus}
-          </span>
-          {databaseStatus === "Connected to Supabase" && (
-            <span className="rounded-lg bg-slate-800 px-3 py-2 text-sm text-slate-300">
-              Supabase Timetable Entries: {databaseEntries.length}
-            </span>
-          )}
-        </div>
-        {loadError && (
-          <p
-            role="alert"
-            className="mt-3 rounded-lg border border-red-800 bg-red-950 p-3 text-sm text-red-300"
-          >
-            {loadError}
+      <div className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-bold text-cyan-400">
+            Timetable Management
+          </h1>
+          <p className="mt-1 text-slate-400">
+            Configure weekly teacher schedules and inspect temporary custom-period
+            substitute assignments.
           </p>
-        )}
+          <p className="mt-2 text-sm text-cyan-400" role="status">
+            Database: {databaseStatus}
+          </p>
+        </div>
+        <button
+          type="button"
+          disabled={loading || isSaving}
+          onClick={() => {
+            void refreshCoreData(true)
+          }}
+          className="rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+        >
+          Refresh Data
+        </button>
       </div>
 
-      {/* Teacher Selection */}
-      <div className="rounded-xl bg-slate-800 p-6">
-        <h2 className="mb-2 text-lg font-semibold text-white">
-          Select a Teacher
-        </h2>
-        <p className="mb-5 text-sm text-slate-400">
-          Choose an active teacher to manage their weekly timetable.
+      {coreError && (
+        <p
+          role="alert"
+          className="rounded-lg border border-red-800 bg-red-950 p-4 text-sm text-red-300"
+        >
+          {coreError}
         </p>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4">
+      )}
+
+      {/* Teacher Cards Selector */}
+      <div className="rounded-xl bg-slate-800 p-6">
+        <h2 className="mb-4 text-lg font-semibold text-white">
+          Select Active Teacher for Timetable Setup
+        </h2>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {activeTeachers.map((teacher) => (
             <button
               key={teacher.id}
@@ -677,8 +655,7 @@ function Timetables() {
               onClick={() => {
                 void handleTeacherChange(teacher.id)
               }}
-              disabled={isSaving}
-              className={`rounded-xl border p-4 text-left transition disabled:opacity-50 ${
+              className={`rounded-xl border p-4 text-left transition-colors ${
                 teacherId === teacher.id
                   ? "border-cyan-400 bg-cyan-950 text-cyan-300"
                   : "border-slate-700 bg-slate-900 text-white hover:border-cyan-500"
@@ -780,11 +757,7 @@ function Timetables() {
               onClick={() => {
                 void handleFreePeriod()
               }}
-              disabled={
-                isSaving ||
-                isLoadingProgress ||
-                databaseStatus !== "Connected to Supabase"
-              }
+              disabled={isSaving || isLoadingProgress || !connected}
               className="rounded-lg border border-slate-600 bg-slate-700 p-4 font-semibold text-white hover:bg-slate-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSaving ? "Saving..." : "Free Period"}
@@ -890,11 +863,7 @@ function Timetables() {
                   onClick={() => {
                     void handleSaveLesson()
                   }}
-                  disabled={
-                    isSaving ||
-                    isLoadingProgress ||
-                    databaseStatus !== "Connected to Supabase"
-                  }
+                  disabled={isSaving || isLoadingProgress || !connected}
                   className="rounded-lg bg-cyan-600 px-5 py-3 font-semibold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
                 >
                   {isSaving
@@ -1115,7 +1084,7 @@ function Timetables() {
 
         <button
           type="submit"
-          disabled={isSaving || databaseStatus !== "Connected to Supabase"}
+          disabled={isSaving || !connected}
           className="rounded-lg bg-cyan-500 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isSaving ? "Saving..." : "Add Timetable Entry"}
@@ -1124,21 +1093,56 @@ function Timetables() {
 
       {/* Weekly Timetable Table */}
       <div className="rounded-xl bg-slate-800 p-6">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-          <h2 className="text-lg font-semibold text-white">Weekly Timetable</h2>
-          <select
-            aria-label="Filter timetable by day"
-            value={filterDay}
-            onChange={(event) => setFilterDay(event.target.value)}
-            className="rounded-lg bg-slate-700 p-2 text-white"
-          >
-            <option value="All">All Days</option>
-            {DAYS.map((item) => (
-              <option key={item} value={item}>
-                {item}
-              </option>
-            ))}
-          </select>
+        <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
+          <div>
+            <h2 className="text-lg font-semibold text-white">Weekly Timetable</h2>
+            <p className="mt-1 text-xs text-slate-400">
+              Periods temporarily covered due to an active custom-period
+              deactivation on the selected Effective Date display the assigned
+              substitute with distinct styling.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label
+                htmlFor="timetable-effective-date"
+                className="mb-1 block text-xs text-slate-400"
+              >
+                Effective Date
+              </label>
+              <input
+                id="timetable-effective-date"
+                type="date"
+                value={effectiveDate}
+                onChange={(event) => setEffectiveDate(event.target.value)}
+                className="rounded-lg bg-slate-700 px-3 py-2 text-sm text-white"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="timetable-filter-day"
+                className="mb-1 block text-xs text-slate-400"
+              >
+                Filter Day
+              </label>
+              <select
+                id="timetable-filter-day"
+                aria-label="Filter timetable by day"
+                value={filterDay}
+                onChange={(event) => setFilterDay(event.target.value)}
+                className="rounded-lg bg-slate-700 p-2 text-sm text-white"
+              >
+                <option value="All">All Days</option>
+                {DAYS.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
         </div>
 
         {tableError && (
@@ -1172,10 +1176,20 @@ function Timetables() {
               <tbody>
                 {visibleEntries.map((entry) => {
                   const split = isSplitPeriodEntry(entry)
+                  const activeOverride = validEffectiveDate
+                    ? getActiveDeactivationOverride(
+                        entry.id,
+                        effectiveDate,
+                        deactivations
+                      )
+                    : undefined
+
                   return (
                     <tr
                       key={entry.id}
-                      className="border-b border-slate-700 text-white"
+                      className={`border-b border-slate-700 text-white ${
+                        activeOverride ? "bg-amber-950/25" : ""
+                      }`}
                     >
                       <td className="p-3">{entry.day}</td>
                       <td className="p-3">{entry.period}</td>
@@ -1188,22 +1202,39 @@ function Timetables() {
                         )}
                       </td>
                       <td className="p-3">{entry.subject}</td>
-                      <td className="p-3">{getTeacherName(entry.teacherId)}</td>
+                      <td className="p-3">
+                        {activeOverride ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-semibold text-amber-300">
+                                {getTeacherName(
+                                  activeOverride.override.substituteTeacherId
+                                )}
+                              </span>
+                              <span className="rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-500/40">
+                                Temporary Substitute
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-400">
+                              Covering for {getTeacherName(entry.teacherId)} (
+                              {activeOverride.deactivation.startDate} to{" "}
+                              {activeOverride.deactivation.endDate})
+                            </p>
+                          </div>
+                        ) : (
+                          <span>{getTeacherName(entry.teacherId)}</span>
+                        )}
+                      </td>
                       <td className="p-3">
                         <button
                           type="button"
                           onClick={() => {
                             void handleDelete(entry.id)
                           }}
-                          disabled={
-                            deletingId !== null ||
-                            isSaving ||
-                            databaseStatus !== "Connected to Supabase"
-                          }
-                          title="Delete Supabase timetable entry"
-                          className="rounded-lg bg-red-600 px-3 py-2 text-xs text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
+                          disabled={deletingId !== null || isSaving || !connected}
+                          className="rounded-lg bg-red-600 px-3 py-1.5 text-xs text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          {deletingId === entry.id ? "Deleting..." : "Delete"}
+                          {deletingId === entry.id ? "Removing..." : "Delete"}
                         </button>
                       </td>
                     </tr>

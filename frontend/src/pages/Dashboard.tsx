@@ -1,23 +1,19 @@
+import { useEffect, useMemo, useState } from "react"
 import GradeClassManager from "../components/GradeClassManager"
-import { useCallback, useEffect, useState } from "react"
 import AcademicYearManager from "../components/AcademicYearManager"
 import {
-  fetchCloudTeachers,
   fetchCloudDashboardStats,
   fetchAbsencesByDate,
   fetchReliefAssignmentsByDate,
-  fetchTimetables,
-  fetchTeacherUnavailabilities,
 } from "../services/api"
 import type { CloudDashboardStats } from "../services/api"
-import type {
-  Teacher,
-  TimetableEntry,
-  Absence,
-  ReliefAssignment,
-  TeacherUnavailability,
-} from "../types"
-import { isValidIsoDate, isReliefConflict } from "../utils/reliefEngine"
+import type { Absence, ReliefAssignment } from "../types"
+import { useSchoolData } from "../context/SchoolDataContext"
+import {
+  getActiveDeactivationForTeacherOnDate,
+  isReliefConflict,
+  isValidIsoDate,
+} from "../utils/reliefEngine"
 
 function getToday(): string {
   const now = new Date()
@@ -28,60 +24,24 @@ function getToday(): string {
 }
 
 function Dashboard() {
-  const [teachers, setTeachers] = useState<Teacher[]>([])
-  const [timetables, setTimetables] = useState<TimetableEntry[]>([])
-  const [unavailabilities, setUnavailabilities] = useState<
-    TeacherUnavailability[]
-  >([])
+  const {
+    teachers,
+    timetables,
+    unavailabilities,
+    deactivations,
+    loading,
+    connected,
+    error: loadError,
+    refreshCoreData,
+  } = useSchoolData()
+
   const [date, setDate] = useState(getToday)
   const [dailyStats, setDailyStats] = useState<CloudDashboardStats | null>(null)
   const [dailyAbsences, setDailyAbsences] = useState<Absence[]>([])
   const [dailyReliefs, setDailyReliefs] = useState<ReliefAssignment[]>([])
-  const [loading, setLoading] = useState(true)
   const [dailyLoading, setDailyLoading] = useState(true)
-  const [loadError, setLoadError] = useState("")
   const [dailyError, setDailyError] = useState("")
-  const [backendStatus, setBackendStatus] = useState<
-    "checking" | "connected" | "disconnected"
-  >("checking")
   const [refreshTick, setRefreshTick] = useState(0)
-
-  const loadBaseData = useCallback(async (isCancelled: () => boolean) => {
-    setLoading(true)
-    try {
-      const [loadedTeachers, loadedTimetables, loadedUnavailabilities] =
-        await Promise.all([
-          fetchCloudTeachers(),
-          fetchTimetables(),
-          fetchTeacherUnavailabilities(),
-        ])
-      if (isCancelled()) return
-      setTeachers(loadedTeachers)
-      setTimetables(loadedTimetables)
-      setUnavailabilities(loadedUnavailabilities)
-      setBackendStatus("connected")
-      setLoadError("")
-    } catch (error) {
-      if (isCancelled()) return
-      console.error("Dashboard cloud load failed:", error)
-      setBackendStatus("disconnected")
-      setLoadError(
-        error instanceof Error
-          ? error.message
-          : "Could not load teachers from Supabase."
-      )
-    } finally {
-      if (!isCancelled()) setLoading(false)
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-    void loadBaseData(() => cancelled)
-    return () => {
-      cancelled = true
-    }
-  }, [loadBaseData, refreshTick])
 
   useEffect(() => {
     let cancelled = false
@@ -97,9 +57,6 @@ function Dashboard() {
       }
 
       setDailyLoading(true)
-      setDailyStats(null)
-      setDailyAbsences([])
-      setDailyReliefs([])
       setDailyError("")
 
       try {
@@ -115,6 +72,9 @@ function Dashboard() {
       } catch (error) {
         if (cancelled) return
         console.error("Daily dashboard load failed:", error)
+        setDailyStats(null)
+        setDailyAbsences([])
+        setDailyReliefs([])
         setDailyError(
           error instanceof Error
             ? error.message
@@ -131,20 +91,27 @@ function Dashboard() {
     }
   }, [date, refreshTick])
 
-  const connected = backendStatus === "connected"
   const totalTeachers = teachers.length
-  const activeTeachers = teachers.filter((t) => t.active).length
-  const inactiveTeachers = teachers.filter((t) => !t.active).length
+  const activeTeachers = useMemo(
+    () => teachers.filter((t) => t.active).length,
+    [teachers]
+  )
+  const inactiveTeachers = totalTeachers - activeTeachers
 
-  const teacherNames = new Map(teachers.map((t) => [t.id, t.name]))
+  const teacherNames = useMemo(
+    () => new Map(teachers.map((t) => [t.id, t.name])),
+    [teachers]
+  )
 
   function getTeacherName(id: string): string {
     return teacherNames.get(id) ?? "Unknown Teacher"
   }
 
-  const dailyConflicts =
-    connected && isValidIsoDate(date)
-      ? dailyReliefs.filter((relief) =>
+  const dailyConflictIds = useMemo(() => {
+    if (!connected || !isValidIsoDate(date)) return new Set<string>()
+    return new Set(
+      dailyReliefs
+        .filter((relief) =>
           isReliefConflict(
             relief.reliefTeacherId,
             date,
@@ -154,10 +121,42 @@ function Dashboard() {
             dailyReliefs,
             relief.id,
             unavailabilities,
-            teachers
+            teachers,
+            deactivations
           )
         )
-      : []
+        .map((relief) => relief.id)
+    )
+  }, [
+    connected,
+    date,
+    dailyReliefs,
+    timetables,
+    dailyAbsences,
+    unavailabilities,
+    teachers,
+    deactivations,
+  ])
+
+  const activeCustomDeactivations = useMemo(() => {
+    if (!isValidIsoDate(date)) return []
+    return teachers
+      .map((teacher) => {
+        const deactivation = getActiveDeactivationForTeacherOnDate(
+          teacher.id,
+          date,
+          deactivations
+        )
+        return deactivation ? { teacher, deactivation } : null
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+  }, [date, teachers, deactivations])
+
+  const backendStatus = loading
+    ? "checking"
+    : connected
+      ? "connected"
+      : "disconnected"
 
   const summaryCards = [
     {
@@ -185,6 +184,11 @@ function Dashboard() {
       available: Boolean(dailyStats),
     },
   ]
+
+  function handleManualRefresh() {
+    void refreshCoreData(true)
+    setRefreshTick((value) => value + 1)
+  }
 
   return (
     <section className="w-full min-w-0 space-y-6">
@@ -247,7 +251,7 @@ function Dashboard() {
           <button
             type="button"
             disabled={loading || dailyLoading}
-            onClick={() => setRefreshTick((value) => value + 1)}
+            onClick={handleManualRefresh}
             className="rounded-lg border border-slate-600 bg-slate-800 px-3 py-2 text-sm text-slate-200 hover:bg-slate-700 disabled:opacity-50"
           >
             Refresh
@@ -271,16 +275,27 @@ function Dashboard() {
           Daily records: {dailyError}
         </p>
       )}
-
-      {dailyConflicts.length > 0 && (
+      {dailyConflictIds.size > 0 && (
         <div
           role="alert"
           className="rounded-xl border border-red-700 bg-red-950/30 p-4 text-sm text-red-200"
         >
-          <strong>Replacement Alert:</strong> {dailyConflicts.length} relief
+          <strong>Replacement Alert:</strong> {dailyConflictIds.size} relief
           assignment(s) on {date} have an absent, unavailable, inactive, or
           conflicted substitute teacher. Open Relief Assignments to confirm
           replacements.
+        </div>
+      )}
+
+      {activeCustomDeactivations.length > 0 && (
+        <div className="rounded-xl border border-amber-700/50 bg-amber-950/20 p-4 text-sm text-amber-200">
+          <strong>Custom-Period Deactivations Active ({date}):</strong>{" "}
+          {activeCustomDeactivations
+            .map(
+              ({ teacher, deactivation }) =>
+                `${teacher.name} (${deactivation.startDate} to ${deactivation.endDate}, ${deactivation.overrides.filter((o) => o.active).length} period cover(s))`
+            )
+            .join(" · ")}
         </div>
       )}
 
@@ -323,7 +338,7 @@ function Dashboard() {
               color: "text-green-400",
             },
             {
-              title: "Inactive Teachers",
+              title: "Inactive / Deactivated",
               count: inactiveTeachers,
               color: "text-amber-400",
             },
@@ -340,7 +355,10 @@ function Dashboard() {
 
       <GradeClassManager />
       <AcademicYearManager
-        onRolloverComplete={() => setRefreshTick((value) => value + 1)}
+        onRolloverComplete={() => {
+          void refreshCoreData(true)
+          setRefreshTick((value) => value + 1)
+        }}
       />
 
       {/* Daily Absences and Relief Assignments */}
@@ -394,9 +412,7 @@ function Dashboard() {
           ) : (
             <div className="space-y-3">
               {dailyReliefs.map((relief) => {
-                const conflicted = dailyConflicts.some(
-                  (item) => item.id === relief.id
-                )
+                const conflicted = dailyConflictIds.has(relief.id)
                 return (
                   <div
                     key={relief.id}

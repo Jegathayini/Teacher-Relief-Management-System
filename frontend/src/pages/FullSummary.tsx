@@ -1,30 +1,12 @@
 import { useEffect, useMemo, useState } from "react"
-import type {
-  Teacher,
-  Absence,
-  ReliefAssignment,
-  TeacherUnavailability,
-} from "../types"
+import type { Absence, ReliefAssignment } from "../types"
 import {
-  fetchCloudTeachers,
   fetchAbsences,
   fetchReliefAssignments,
-  fetchSchoolReliefCounts,
   fetchAcademicYear,
-  fetchTeacherUnavailabilities,
-  fetchSchoolName,
 } from "../services/api"
+import { useSchoolData } from "../context/SchoolDataContext"
 import { printTeacherReport } from "../utils/printTeacherReport"
-
-type SummaryData = {
-  teachers: Teacher[]
-  absences: Absence[]
-  reliefs: ReliefAssignment[]
-  unavailabilities: TeacherUnavailability[]
-  lifetimeCounts: Record<string, number>
-  academicYear: number
-  schoolName: string
-}
 
 type Tab = "teachers" | "absences" | "reliefs" | "unavailability" | "counts"
 
@@ -48,7 +30,19 @@ function SummaryCard({ title, value }: { title: string; value: number }) {
 }
 
 export default function FullSummary() {
-  const [data, setData] = useState<SummaryData | null>(null)
+  const {
+    teachers,
+    unavailabilities,
+    lifetimeCounts,
+    schoolName,
+    loading: coreLoading,
+    error: coreError,
+    refreshCoreData,
+  } = useSchoolData()
+
+  const [absences, setAbsences] = useState<Absence[]>([])
+  const [reliefs, setReliefs] = useState<ReliefAssignment[]>([])
+  const [academicYear, setAcademicYear] = useState<number | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
   const [reportError, setReportError] = useState("")
@@ -65,35 +59,20 @@ export default function FullSummary() {
 
   useEffect(() => {
     let active = true
+
     async function loadSummary() {
+      setLoading(true)
       try {
-        const [
-          teachers,
-          absences,
-          reliefs,
-          unavailabilities,
-          lifetimeCounts,
-          academicYear,
-          schoolName,
-        ] = await Promise.all([
-          fetchCloudTeachers(),
-          fetchAbsences(),
-          fetchReliefAssignments(),
-          fetchTeacherUnavailabilities(),
-          fetchSchoolReliefCounts(),
-          fetchAcademicYear(),
-          fetchSchoolName(),
-        ])
+        const [loadedAbsences, loadedReliefs, loadedAcademicYear] =
+          await Promise.all([
+            fetchAbsences(),
+            fetchReliefAssignments(),
+            fetchAcademicYear(),
+          ])
         if (!active) return
-        setData({
-          teachers,
-          absences,
-          reliefs,
-          unavailabilities,
-          lifetimeCounts,
-          academicYear: academicYear.year,
-          schoolName,
-        })
+        setAbsences(loadedAbsences)
+        setReliefs(loadedReliefs)
+        setAcademicYear(loadedAcademicYear.year)
         setError("")
       } catch (err) {
         if (!active) return
@@ -106,6 +85,7 @@ export default function FullSummary() {
         if (active) setLoading(false)
       }
     }
+
     void loadSummary()
     return () => {
       active = false
@@ -114,68 +94,88 @@ export default function FullSummary() {
 
   const teacherNames = useMemo(() => {
     const names = new Map<string, string>()
-    for (const teacher of data?.teachers ?? []) {
+    for (const teacher of teachers) {
       names.set(teacher.id, teacher.name)
     }
     return names
-  }, [data])
+  }, [teachers])
 
   function teacherName(id: string) {
     return teacherNames.get(id) ?? "Unknown teacher"
   }
 
-  const lifetimeTotal = Object.values(data?.lifetimeCounts ?? {}).reduce(
-    (sum, count) => sum + count,
-    0
+  const lifetimeTotal = useMemo(
+    () =>
+      Object.values(lifetimeCounts).reduce((sum, count) => sum + count, 0),
+    [lifetimeCounts]
   )
 
   const query = search.trim().toLowerCase()
 
-  const filteredTeachers = (data?.teachers ?? []).filter((teacher) =>
-    `${teacher.name} ${teacher.subjects.join(" ")}`
-      .toLowerCase()
-      .includes(query)
+  const filteredTeachers = useMemo(
+    () =>
+      teachers.filter((teacher) =>
+        `${teacher.name} ${teacher.subjects.join(" ")}`
+          .toLowerCase()
+          .includes(query)
+      ),
+    [teachers, query]
   )
 
-  const filteredAbsences = (data?.absences ?? []).filter((absence) =>
-    `${teacherName(absence.teacherId)} ${absence.date} ${absence.reason} ${absence.absentPeriods.join(" ")}`
-      .toLowerCase()
-      .includes(query)
+  const filteredAbsences = useMemo(
+    () =>
+      absences.filter((absence) =>
+        `${teacherNames.get(absence.teacherId) ?? "Unknown teacher"} ${absence.date} ${absence.reason} ${absence.absentPeriods.join(" ")}`
+          .toLowerCase()
+          .includes(query)
+      ),
+    [absences, teacherNames, query]
   )
 
-  const filteredReliefs = (data?.reliefs ?? []).filter((relief) =>
-    `${relief.date} ${relief.className} ${relief.subject} ${teacherName(relief.absentTeacherId)} ${teacherName(relief.reliefTeacherId)}`
-      .toLowerCase()
-      .includes(query)
+  const filteredReliefs = useMemo(
+    () =>
+      reliefs.filter((relief) =>
+        `${relief.date} ${relief.className} ${relief.subject} ${teacherNames.get(relief.absentTeacherId) ?? "Unknown teacher"} ${teacherNames.get(relief.reliefTeacherId) ?? "Unknown teacher"}`
+          .toLowerCase()
+          .includes(query)
+      ),
+    [reliefs, teacherNames, query]
   )
 
-  const filteredUnavailabilities = (data?.unavailabilities ?? []).filter(
-    (record) =>
-      `${teacherName(record.teacherId)} ${record.scope} ${record.date ?? ""} ${record.day ?? ""} ${record.reason} ${record.periods.join(" ")}`
-        .toLowerCase()
-        .includes(query)
+  const filteredUnavailabilities = useMemo(
+    () =>
+      unavailabilities.filter((record) =>
+        `${teacherNames.get(record.teacherId) ?? "Unknown teacher"} ${record.scope} ${record.date ?? ""} ${record.day ?? ""} ${record.reason} ${record.periods.join(" ")}`
+          .toLowerCase()
+          .includes(query)
+      ),
+    [unavailabilities, teacherNames, query]
   )
 
-  const filteredCounts = [...(data?.teachers ?? [])]
-    .filter((teacher) => teacher.name.toLowerCase().includes(query))
-    .sort(
-      (a, b) =>
-        (data?.lifetimeCounts[b.id] ?? 0) - (data?.lifetimeCounts[a.id] ?? 0)
-    )
+  const filteredCounts = useMemo(
+    () =>
+      [...teachers]
+        .filter((teacher) => teacher.name.toLowerCase().includes(query))
+        .sort(
+          (a, b) =>
+            (lifetimeCounts[b.id] ?? 0) - (lifetimeCounts[a.id] ?? 0)
+        ),
+    [teachers, query, lifetimeCounts]
+  )
 
   const cellClass = "px-4 py-3 text-sm text-slate-300"
   const headClass =
     "px-4 py-3 text-left text-xs font-semibold uppercase tracking-wide text-slate-400"
 
   function handleRefresh() {
-    setLoading(true)
     setError("")
     setReportError("")
+    void refreshCoreData(true)
     setRefreshKey((value) => value + 1)
   }
 
   function handlePrintReport(type: "monthly" | "annual") {
-    if (!data) return
+    if (academicYear === null) return
     setReportError("")
     const parsedYear = Number.parseInt(reportYearInput.trim(), 10)
     try {
@@ -183,11 +183,11 @@ export default function FullSummary() {
         type,
         year: parsedYear,
         month: reportMonth,
-        schoolName: data.schoolName,
-        teachers: data.teachers,
-        absences: data.absences,
-        reliefs: data.reliefs,
-        lifetimeCounts: data.lifetimeCounts,
+        schoolName,
+        teachers,
+        absences,
+        reliefs,
+        lifetimeCounts,
       })
     } catch (printError) {
       setReportError(
@@ -198,8 +198,7 @@ export default function FullSummary() {
     }
   }
 
-  const maxReportYear = Math.max(data?.academicYear ?? 2200, 2200)
-
+  const maxReportYear = Math.max(academicYear ?? 2200, 2200)
   const emptyColSpan =
     tab === "reliefs"
       ? 6
@@ -218,6 +217,9 @@ export default function FullSummary() {
             ? filteredUnavailabilities.length
             : filteredCounts.length
 
+  const isLoading = loading || coreLoading
+  const combinedError = error || coreError
+
   return (
     <div className="space-y-6">
       {/* Heading */}
@@ -230,62 +232,61 @@ export default function FullSummary() {
             Teacher records, absence history, relief assignments,
             period-level unavailability, and lifetime relief statistics.
           </p>
-          {data && (
+          {academicYear !== null && (
             <p className="mt-2 text-xs text-cyan-400">
-              Current Academic Year: {data.academicYear}
+              Current Academic Year: {academicYear}
             </p>
           )}
         </div>
         <button
           type="button"
           onClick={handleRefresh}
-          disabled={loading}
+          disabled={isLoading}
           className="rounded-lg border border-cyan-500/50 px-4 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-500/10 disabled:opacity-50"
         >
           Refresh Data
         </button>
       </div>
 
-      {error && (
+      {combinedError && (
         <div
           role="alert"
           className="rounded-xl border border-red-800 bg-red-950/40 p-4 text-sm text-red-300"
         >
-          {error}
+          {combinedError}
         </div>
       )}
 
-      {loading && (
+      {isLoading && (
         <p className="text-sm text-slate-400">Loading school records...</p>
       )}
 
-      {data && !loading && (
+      {!isLoading && academicYear !== null && (
         <>
-          {/* Statistics */}
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-4">
-            <SummaryCard title="Total Teachers" value={data.teachers.length} />
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryCard title="Total Teachers" value={teachers.length} />
+            <SummaryCard title="Total Absences" value={absences.length} />
             <SummaryCard
-              title="Absence Records"
-              value={data.absences.length}
+              title="Total Relief Assignments"
+              value={reliefs.length}
             />
-            <SummaryCard title="Relief Records" value={data.reliefs.length} />
             <SummaryCard title="Lifetime Reliefs" value={lifetimeTotal} />
           </div>
 
-          {/* Report Printing */}
           <section className="rounded-xl border border-slate-700 bg-slate-900 p-5">
             <h2 className="text-lg font-semibold text-white">
-              Print School Reports
+              Printable Teacher Summary Reports
             </h2>
-            <p className="mt-1 text-sm text-slate-400">
-              Generate monthly or annual teacher summaries for school
-              administration.
+            <p className="mt-1 text-xs text-slate-400">
+              Generate monthly or annual teacher-wise absence and relief reports
+              for administration review.
             </p>
-            <div className="mt-5 flex flex-wrap items-end gap-4">
+
+            <div className="mt-4 flex flex-wrap items-end gap-4">
               <div>
                 <label
                   htmlFor="report-year"
-                  className="mb-2 block text-sm text-slate-300"
+                  className="mb-1 block text-xs text-slate-400"
                 >
                   Year
                 </label>
@@ -295,28 +296,23 @@ export default function FullSummary() {
                   min={2000}
                   max={maxReportYear}
                   value={reportYearInput}
-                  onChange={(event) => {
-                    setReportYearInput(event.target.value)
-                    setReportError("")
-                  }}
-                  className="w-28 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-white"
+                  onChange={(e) => setReportYearInput(e.target.value)}
+                  className="w-28 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="report-month"
-                  className="mb-2 block text-sm text-slate-300"
+                  className="mb-1 block text-xs text-slate-400"
                 >
-                  Month
+                  Month (for Monthly Report)
                 </label>
                 <select
                   id="report-month"
                   value={reportMonth}
-                  onChange={(event) =>
-                    setReportMonth(Number(event.target.value))
-                  }
-                  className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-white"
+                  onChange={(e) => setReportMonth(Number(e.target.value))}
+                  className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white"
                 >
                   {[
                     "January",
@@ -354,6 +350,7 @@ export default function FullSummary() {
                 Print Annual Report
               </button>
             </div>
+
             {reportError && (
               <p role="alert" className="mt-3 text-sm text-red-400">
                 {reportError}
@@ -476,11 +473,10 @@ export default function FullSummary() {
                           {teacher.active ? "Active" : "Inactive"}
                         </td>
                         <td className={cellClass}>
-                          {data.lifetimeCounts[teacher.id] ?? 0}
+                          {lifetimeCounts[teacher.id] ?? 0}
                         </td>
                       </tr>
                     ))}
-
                   {tab === "absences" &&
                     filteredAbsences.map((absence) => (
                       <tr key={absence.id} className="hover:bg-slate-800/40">
@@ -494,7 +490,6 @@ export default function FullSummary() {
                         <td className={cellClass}>{absence.reason || "—"}</td>
                       </tr>
                     ))}
-
                   {tab === "reliefs" &&
                     filteredReliefs.map((relief) => (
                       <tr key={relief.id} className="hover:bg-slate-800/40">
@@ -510,7 +505,6 @@ export default function FullSummary() {
                         <td className={cellClass}>{relief.subject}</td>
                       </tr>
                     ))}
-
                   {tab === "unavailability" &&
                     filteredUnavailabilities.map((record) => (
                       <tr key={record.id} className="hover:bg-slate-800/40">
@@ -528,7 +522,6 @@ export default function FullSummary() {
                         <td className={cellClass}>{record.reason || "—"}</td>
                       </tr>
                     ))}
-
                   {tab === "counts" &&
                     filteredCounts.map((teacher) => (
                       <tr key={teacher.id} className="hover:bg-slate-800/40">
@@ -538,7 +531,7 @@ export default function FullSummary() {
                         </td>
                         <td className={cellClass}>
                           <span className="font-bold text-cyan-400">
-                            {data.lifetimeCounts[teacher.id] ?? 0}
+                            {lifetimeCounts[teacher.id] ?? 0}
                           </span>
                         </td>
                       </tr>

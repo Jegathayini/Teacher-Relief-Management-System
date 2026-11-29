@@ -1,24 +1,15 @@
-import { downloadDailyReliefPdf } from "../utils/dailyReliefPdf"
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
-  fetchTeachers,
-  fetchTimetables,
   fetchAbsences,
   fetchReliefAssignments,
   fetchSchoolReliefCounts,
-  fetchTeacherUnavailabilities,
-  fetchSchoolName,
   createReliefAssignment,
   deleteReliefAssignment,
   replaceReliefAssignment,
 } from "../services/api"
-import type {
-  Teacher,
-  TimetableEntry,
-  Absence,
-  ReliefAssignment,
-  TeacherUnavailability,
-} from "../types"
+import type { Absence, ReliefAssignment, TimetableEntry } from "../types"
+import { useSchoolData } from "../context/SchoolDataContext"
+import { downloadDailyReliefPdf } from "../utils/dailyReliefPdf"
 import {
   normalizeSlotText,
   getDayName,
@@ -26,6 +17,7 @@ import {
   getReliefSuggestions,
   isTeacherAbsentDuringPeriod,
   isTeacherUnavailableDuringPeriod,
+  isTeacherCoveringOverrideOnDate,
   isReliefConflict,
 } from "../utils/reliefEngine"
 
@@ -37,131 +29,178 @@ function getToday(): string {
 }
 
 export default function ReliefAssignments() {
-  const [teachers, setTeachers] = useState<Teacher[]>([])
-  const [timetables, setTimetables] = useState<TimetableEntry[]>([])
+  const {
+    teachers,
+    timetables,
+    unavailabilities,
+    deactivations,
+    lifetimeCounts,
+    schoolName,
+    connected,
+    loading: coreLoading,
+    error: coreError,
+    setLifetimeCounts,
+    refreshCoreData,
+  } = useSchoolData()
+
   const [absences, setAbsences] = useState<Absence[]>([])
   const [assignments, setAssignments] = useState<ReliefAssignment[]>([])
-  const [unavailabilities, setUnavailabilities] = useState<
-    TeacherUnavailability[]
-  >([])
-  const [lifetimeCounts, setLifetimeCounts] = useState<Record<string, number>>(
-    {}
-  )
-  const [schoolName, setSchoolName] = useState("School Administration")
+  const [dailyLoading, setDailyLoading] = useState(true)
   const [date, setDate] = useState(getToday)
-  const [databaseStatus, setDatabaseStatus] = useState(
-    "Loading Supabase data..."
-  )
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [exportingPdf, setExportingPdf] = useState(false)
 
-  async function refreshData() {
-    const [
-      loadedTeachers,
-      loadedTimetables,
-      loadedAbsences,
-      loadedAssignments,
-      loadedCounts,
-      loadedUnavailabilities,
-      loadedSchoolName,
-    ] = await Promise.all([
-      fetchTeachers(),
-      fetchTimetables(),
-      fetchAbsences(),
-      fetchReliefAssignments(),
-      fetchSchoolReliefCounts(),
-      fetchTeacherUnavailabilities(),
-      fetchSchoolName(),
-    ])
-    setTeachers(loadedTeachers)
-    setTimetables(loadedTimetables)
+  async function refreshDailyAndCounts() {
+    const [loadedAbsences, loadedAssignments, loadedCounts] =
+      await Promise.all([
+        fetchAbsences(),
+        fetchReliefAssignments(),
+        fetchSchoolReliefCounts(),
+      ])
     setAbsences(loadedAbsences)
     setAssignments(loadedAssignments)
     setLifetimeCounts(loadedCounts)
-    setUnavailabilities(loadedUnavailabilities)
-    setSchoolName(loadedSchoolName)
-    setDatabaseStatus("Connected to Supabase")
+  }
+
+  async function refreshAll() {
+    await Promise.all([refreshCoreData(true), refreshDailyAndCounts()])
   }
 
   useEffect(() => {
     let cancelled = false
+
     async function loadData() {
+      setDailyLoading(true)
       try {
-        const [
-          loadedTeachers,
-          loadedTimetables,
-          loadedAbsences,
-          loadedAssignments,
-          loadedCounts,
-          loadedUnavailabilities,
-          loadedSchoolName,
-        ] = await Promise.all([
-          fetchTeachers(),
-          fetchTimetables(),
-          fetchAbsences(),
-          fetchReliefAssignments(),
-          fetchSchoolReliefCounts(),
-          fetchTeacherUnavailabilities(),
-          fetchSchoolName(),
-        ])
+        const [loadedAbsences, loadedAssignments, loadedCounts] =
+          await Promise.all([
+            fetchAbsences(),
+            fetchReliefAssignments(),
+            fetchSchoolReliefCounts(),
+          ])
         if (cancelled) return
-        setTeachers(loadedTeachers)
-        setTimetables(loadedTimetables)
         setAbsences(loadedAbsences)
         setAssignments(loadedAssignments)
         setLifetimeCounts(loadedCounts)
-        setUnavailabilities(loadedUnavailabilities)
-        setSchoolName(loadedSchoolName)
-        setDatabaseStatus("Connected to Supabase")
+        setError("")
       } catch (cause) {
         if (cancelled) return
         console.error("Failed to load relief data:", cause)
-        setDatabaseStatus("Supabase connection failed")
         setError(
           cause instanceof Error
             ? cause.message
-            : "Could not load Supabase data."
+            : "Could not load relief records."
         )
+      } finally {
+        if (!cancelled) setDailyLoading(false)
       }
     }
+
     void loadData()
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [setLifetimeCounts])
+
+  const databaseStatus =
+    coreLoading || dailyLoading
+      ? "Loading Supabase data..."
+      : connected
+        ? "Connected to Supabase"
+        : "Supabase connection failed"
 
   const validDate = isValidIsoDate(date)
   const dayName = validDate ? getDayName(date) : ""
   const normalizedDay = normalizeSlotText(dayName)
+  const cleanDate = date.trim()
 
-  const dailyAssignments = validDate
-    ? assignments.filter((assignment) => assignment.date.trim() === date.trim())
-    : []
+  const teacherMap = useMemo(
+    () => new Map(teachers.map((teacher) => [teacher.id, teacher])),
+    [teachers]
+  )
 
-  const conflictingAssignments = dailyAssignments.filter((assignment) =>
-    isReliefConflict(
-      assignment.reliefTeacherId,
+  function getTeacherName(id: string): string {
+    return teacherMap.get(id)?.name ?? "Unknown Teacher"
+  }
+
+  const dailyAssignments = useMemo(
+    () =>
+      validDate
+        ? assignments.filter(
+            (assignment) => assignment.date.trim() === cleanDate
+          )
+        : [],
+    [validDate, assignments, cleanDate]
+  )
+
+  const conflictingAssignments = useMemo(
+    () =>
+      dailyAssignments.filter((assignment) =>
+        isReliefConflict(
+          assignment.reliefTeacherId,
+          date,
+          assignment.period,
+          timetables,
+          absences,
+          assignments,
+          assignment.id,
+          unavailabilities,
+          teachers,
+          deactivations
+        )
+      ),
+    [
+      dailyAssignments,
       date,
-      assignment.period,
       timetables,
       absences,
       assignments,
-      assignment.id,
       unavailabilities,
-      teachers
-    )
+      teachers,
+      deactivations,
+    ]
   )
 
+  const conflictIdSet = useMemo(
+    () => new Set(conflictingAssignments.map((item) => item.id)),
+    [conflictingAssignments]
+  )
+
+  const assignmentSlotMap = useMemo(() => {
+    const map = new Map<string, ReliefAssignment>()
+    for (const assignment of dailyAssignments) {
+      map.set(
+        `${assignment.period}:${normalizeSlotText(assignment.className)}:${assignment.absentTeacherId}`,
+        assignment
+      )
+    }
+    return map
+  }, [dailyAssignments])
+
+  const splitSlotKeys = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (!normalizedDay) return new Set<string>()
+    for (const entry of timetables) {
+      if (normalizeSlotText(entry.day) !== normalizedDay) continue
+      const key = `${entry.period}:${normalizeSlotText(entry.className)}`
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    const split = new Set<string>()
+    counts.forEach((count, key) => {
+      if (count > 1) split.add(key)
+    })
+    return split
+  }, [timetables, normalizedDay])
+
   function getConflictReason(assignment: ReliefAssignment): string {
-    const teacher = teachers.find(
-      (item) => item.id === assignment.reliefTeacherId
-    )
+    const teacher = teacherMap.get(assignment.reliefTeacherId)
     if (!teacher) {
       return "Assigned substitute teacher record no longer exists"
     }
     if (!teacher.active) {
-      return "Assigned substitute teacher is inactive"
+      return "Assigned substitute teacher is inactive or deactivated"
     }
     if (
       isTeacherAbsentDuringPeriod(
@@ -183,6 +222,17 @@ export default function ReliefAssignments() {
     ) {
       return "Marked unavailable during assigned period"
     }
+    if (
+      isTeacherCoveringOverrideOnDate(
+        assignment.reliefTeacherId,
+        dayName,
+        assignment.period,
+        date,
+        deactivations
+      )
+    ) {
+      return "Covering a custom-period deactivation timetable override during this period"
+    }
     const hasRegularClass = timetables.some(
       (entry) =>
         entry.teacherId === assignment.reliefTeacherId &&
@@ -195,68 +245,59 @@ export default function ReliefAssignments() {
     return "Double-booked for another relief assignment during this period"
   }
 
-  function getTeacherName(id: string): string {
-    return (
-      teachers.find((teacher) => teacher.id === id)?.name ?? "Unknown Teacher"
-    )
-  }
-
   function findAssignment(entry: TimetableEntry): ReliefAssignment | undefined {
-    const normalizedClass = normalizeSlotText(entry.className)
-    return dailyAssignments.find(
-      (assignment) =>
-        assignment.period === entry.period &&
-        normalizeSlotText(assignment.className) === normalizedClass &&
-        assignment.absentTeacherId === entry.teacherId
+    return assignmentSlotMap.get(
+      `${entry.period}:${normalizeSlotText(entry.className)}:${entry.teacherId}`
     )
   }
 
   function isSplitPeriod(entry: TimetableEntry): boolean {
-    if (!normalizedDay) return false
-    const normalizedClass = normalizeSlotText(entry.className)
-    return (
-      timetables.filter(
-        (other) =>
-          normalizeSlotText(other.day) === normalizedDay &&
-          other.period === entry.period &&
-          normalizeSlotText(other.className) === normalizedClass
-      ).length > 1
+    return splitSlotKeys.has(
+      `${entry.period}:${normalizeSlotText(entry.className)}`
     )
   }
 
-  const affectedLessons = normalizedDay
-    ? timetables
-        .filter(
-          (entry) =>
-            normalizeSlotText(entry.day) === normalizedDay &&
-            isTeacherAbsentDuringPeriod(
-              entry.teacherId,
-              date,
-              entry.period,
-              absences
-            )
-        )
-        .sort(
-          (a, b) =>
-            a.period - b.period ||
-            a.className.localeCompare(b.className, undefined, {
-              numeric: true,
-            }) ||
-            getTeacherName(a.teacherId).localeCompare(
-              getTeacherName(b.teacherId)
-            )
-        )
-    : []
+  const affectedLessons = useMemo(() => {
+    if (!normalizedDay) return []
+    return timetables
+      .filter(
+        (entry) =>
+          normalizeSlotText(entry.day) === normalizedDay &&
+          isTeacherAbsentDuringPeriod(
+            entry.teacherId,
+            date,
+            entry.period,
+            absences
+          )
+      )
+      .sort(
+        (a, b) =>
+          a.period - b.period ||
+          a.className.localeCompare(b.className, undefined, {
+            numeric: true,
+          }) ||
+          (teacherMap.get(a.teacherId)?.name ?? "").localeCompare(
+            teacherMap.get(b.teacherId)?.name ?? ""
+          )
+      )
+  }, [normalizedDay, timetables, date, absences, teacherMap])
 
-  const assignedLessons = affectedLessons.filter((entry) =>
-    Boolean(findAssignment(entry))
+  const assignedLessons = useMemo(
+    () =>
+      affectedLessons.filter((entry) => {
+        const assignment = findAssignment(entry)
+        return Boolean(assignment && !conflictIdSet.has(assignment.id))
+      }),
+    [affectedLessons, assignmentSlotMap, conflictIdSet]
   )
-  const pendingLessons = affectedLessons.filter(
-    (entry) => !findAssignment(entry)
+
+  const pendingLessons = useMemo(
+    () => affectedLessons.filter((entry) => !findAssignment(entry)),
+    [affectedLessons, assignmentSlotMap]
   )
 
   async function handleAssign(entry: TimetableEntry, reliefTeacherId: string) {
-    if (busyId || databaseStatus !== "Connected to Supabase") return
+    if (busyId || !connected) return
     setBusyId(entry.id)
     setError("")
     setSuccess("")
@@ -269,16 +310,16 @@ export default function ReliefAssignments() {
         reliefTeacherId,
         subject: entry.subject,
       })
-      await refreshData()
-      setSuccess("Relief assignment saved to Supabase.")
+      await refreshDailyAndCounts()
+      setSuccess(`Assigned ${getTeacherName(reliefTeacherId)} for relief.`)
     } catch (cause) {
       setError(
         cause instanceof Error
           ? cause.message
-          : "Could not save relief assignment."
+          : "Failed to save relief assignment."
       )
       try {
-        await refreshData()
+        await refreshDailyAndCounts()
       } catch {
         /* Retain last loaded data. */
       }
@@ -288,20 +329,20 @@ export default function ReliefAssignments() {
   }
 
   async function handleRemoveAssignment(assignment: ReliefAssignment) {
-    if (busyId || databaseStatus !== "Connected to Supabase") return
+    if (busyId || !connected) return
     if (
       !window.confirm(
         `Remove the relief assignment for ${assignment.className}, Period ${assignment.period}?`
       )
-    )
+    ) {
       return
-
+    }
     setBusyId(assignment.id)
     setError("")
     setSuccess("")
     try {
       await deleteReliefAssignment(assignment.id)
-      await refreshData()
+      await refreshDailyAndCounts()
       setSuccess("Relief assignment removed.")
     } catch (cause) {
       setError(
@@ -310,7 +351,7 @@ export default function ReliefAssignments() {
           : "Failed to remove relief assignment."
       )
       try {
-        await refreshData()
+        await refreshDailyAndCounts()
       } catch {
         /* Retain last loaded data. */
       }
@@ -323,28 +364,27 @@ export default function ReliefAssignments() {
     assignment: ReliefAssignment,
     newTeacherId: string
   ) {
-    if (busyId || databaseStatus !== "Connected to Supabase") return
-    const newTeacher = teachers.find((teacher) => teacher.id === newTeacherId)
+    if (busyId || !connected) return
+    const newTeacher = teacherMap.get(newTeacherId)
     if (!newTeacher?.active || newTeacherId === assignment.reliefTeacherId) {
       setError("Select a different active replacement teacher.")
       return
     }
-
     if (
       !window.confirm(
         `Replace ${getTeacherName(assignment.reliefTeacherId)} with ${newTeacher.name}\n` +
           `for ${assignment.className}, Period ${assignment.period} on ${assignment.date}?\n\n` +
           "This will update the assignment and record replacement history."
       )
-    )
+    ) {
       return
-
+    }
     setBusyId(assignment.id)
     setError("")
     setSuccess("")
     try {
       await replaceReliefAssignment(assignment.id, newTeacherId)
-      await refreshData()
+      await refreshDailyAndCounts()
       setSuccess(`Relief teacher replaced with ${newTeacher.name}.`)
     } catch (cause) {
       setError(
@@ -353,12 +393,29 @@ export default function ReliefAssignments() {
           : "Failed to replace relief teacher."
       )
       try {
-        await refreshData()
+        await refreshDailyAndCounts()
       } catch {
         /* Retain last loaded data. */
       }
     } finally {
       setBusyId(null)
+    }
+  }
+
+  async function handleDownloadPdf() {
+    if (exportingPdf || !connected || !validDate) return
+    setExportingPdf(true)
+    setError("")
+    try {
+      await downloadDailyReliefPdf(date, dailyAssignments, teachers, schoolName)
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not generate the PDF."
+      )
+    } finally {
+      setExportingPdf(false)
     }
   }
 
@@ -380,6 +437,15 @@ export default function ReliefAssignments() {
           administrator confirmation.
         </p>
       </div>
+
+      {coreError && (
+        <p
+          role="alert"
+          className="rounded-lg border border-red-800 bg-red-950 p-4 text-sm text-red-300"
+        >
+          {coreError}
+        </p>
+      )}
 
       <div className="rounded-xl bg-slate-800 p-5">
         <label
@@ -403,31 +469,13 @@ export default function ReliefAssignments() {
           <span className="text-sm text-slate-400">{dayName}</span>
           <button
             type="button"
-            disabled={
-              busyId !== null ||
-              databaseStatus !== "Connected to Supabase" ||
-              !validDate
-            }
+            disabled={busyId !== null || exportingPdf || !connected || !validDate}
             onClick={() => {
-              try {
-                setError("")
-                downloadDailyReliefPdf(
-                  date,
-                  dailyAssignments,
-                  teachers,
-                  schoolName
-                )
-              } catch (cause) {
-                setError(
-                  cause instanceof Error
-                    ? cause.message
-                    : "Could not generate the PDF."
-                )
-              }
+              void handleDownloadPdf()
             }}
             className="rounded-lg bg-cyan-500 px-4 py-3 text-sm font-semibold text-slate-950 hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            Download Daily PDF
+            {exportingPdf ? "Generating PDF..." : "Download Daily PDF"}
           </button>
           <button
             type="button"
@@ -435,7 +483,7 @@ export default function ReliefAssignments() {
             onClick={() => {
               setError("")
               setSuccess("")
-              void refreshData().catch((cause: unknown) => {
+              void refreshAll().catch((cause: unknown) => {
                 setError(
                   cause instanceof Error
                     ? cause.message
@@ -507,11 +555,12 @@ export default function ReliefAssignments() {
             </h2>
             <p className="mt-1 text-sm text-slate-300">
               {conflictingAssignments.length} assignment(s) have a substitute
-              teacher who is absent, marked unavailable, inactive, or
-              double-booked during the assigned period. Confirm a replacement
-              below.
+              teacher who is absent, marked unavailable, inactive, covering a
+              long-term deactivation override, or double-booked during the
+              assigned period. Confirm a replacement below.
             </p>
           </div>
+
           {conflictingAssignments.map((assignment) => {
             const suggestions = getReliefSuggestions(
               {
@@ -525,7 +574,8 @@ export default function ReliefAssignments() {
               absences,
               assignments.filter((existing) => existing.id !== assignment.id),
               lifetimeCounts,
-              unavailabilities
+              unavailabilities,
+              deactivations
             ).filter(
               (suggestion) =>
                 suggestion.teacher.id !== assignment.reliefTeacherId
@@ -608,8 +658,7 @@ export default function ReliefAssignments() {
         <h2 className="text-xl font-semibold text-white">
           Lessons Requiring Relief
         </h2>
-
-        {databaseStatus !== "Connected to Supabase" ? (
+        {!connected ? (
           <div className="rounded-xl bg-slate-800 p-6 text-slate-300">
             Waiting for Supabase data. Try refreshing the page.
           </div>
@@ -626,9 +675,7 @@ export default function ReliefAssignments() {
           affectedLessons.map((entry) => {
             const existingAssignment = findAssignment(entry)
             const hasConflict = existingAssignment
-              ? conflictingAssignments.some(
-                  (item) => item.id === existingAssignment.id
-                )
+              ? conflictIdSet.has(existingAssignment.id)
               : false
             const suggestions = existingAssignment
               ? []
@@ -644,7 +691,8 @@ export default function ReliefAssignments() {
                   absences,
                   assignments,
                   lifetimeCounts,
-                  unavailabilities
+                  unavailabilities,
+                  deactivations
                 )
             const split = isSplitPeriod(entry)
 
@@ -679,42 +727,31 @@ export default function ReliefAssignments() {
                     {hasConflict
                       ? "Conflict"
                       : existingAssignment
-                        ? "Assigned"
-                        : "Pending"}
+                        ? "Relief Assigned"
+                        : "Pending Relief"}
                   </span>
                 </div>
 
                 {existingAssignment ? (
                   <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-700 p-4">
-                    <div>
-                      <p className="text-xs text-slate-400">
-                        Assigned Relief Teacher
-                      </p>
-                      <p
-                        className={`font-semibold ${
-                          hasConflict ? "text-red-300" : "text-green-300"
-                        }`}
-                      >
+                    <p className="text-sm text-white">
+                      Assigned Relief Teacher:{" "}
+                      <strong>
                         {getTeacherName(existingAssignment.reliefTeacherId)}
-                      </p>
+                      </strong>
                       {hasConflict && (
-                        <p className="mt-1 text-xs text-red-300">
-                          Replacement required — use the conflict section above.
-                        </p>
+                        <span className="ml-2 text-red-300">
+                          (Conflict — confirm replacement above)
+                        </span>
                       )}
-                    </div>
+                    </p>
                     <button
                       type="button"
-                      disabled={busyId !== null || hasConflict}
+                      disabled={busyId !== null}
                       onClick={() => {
                         void handleRemoveAssignment(existingAssignment)
                       }}
-                      className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
-                      title={
-                        hasConflict
-                          ? "Resolve the conflict by confirming a replacement"
-                          : "Remove this assignment"
-                      }
+                      className="rounded-lg bg-red-600 px-3 py-2 text-sm text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       {busyId === existingAssignment.id
                         ? "Removing..."
@@ -802,9 +839,7 @@ export default function ReliefAssignments() {
                       )
                   )
                   .map((assignment) => {
-                    const hasConflict = conflictingAssignments.some(
-                      (item) => item.id === assignment.id
-                    )
+                    const hasConflict = conflictIdSet.has(assignment.id)
                     return (
                       <tr
                         key={assignment.id}
@@ -819,16 +854,14 @@ export default function ReliefAssignments() {
                         <td className="p-3">
                           <span
                             className={
-                              hasConflict ? "text-red-400" : "text-green-300"
+                              hasConflict
+                                ? "font-semibold text-red-400"
+                                : "text-cyan-300"
                             }
                           >
                             {getTeacherName(assignment.reliefTeacherId)}
+                            {hasConflict ? " (Conflict)" : ""}
                           </span>
-                          {hasConflict && (
-                            <p className="text-xs text-red-400">
-                              Conflict — Replacement Required
-                            </p>
-                          )}
                         </td>
                       </tr>
                     )

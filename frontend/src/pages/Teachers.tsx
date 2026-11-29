@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useMemo, useState } from "react"
 import type { FormEvent } from "react"
 import type {
   Teacher,
@@ -6,16 +6,16 @@ import type {
   UnavailabilityScope,
 } from "../types"
 import {
-  fetchCloudTeachers,
   createCloudTeacher,
   updateCloudTeacher,
-  updateCloudTeacherStatus,
   deleteCloudTeacher,
-  fetchTeacherUnavailabilities,
   createTeacherUnavailability,
   deleteTeacherUnavailability,
   fetchReliefAssignments,
+  reactivateTeacherWithRestore,
 } from "../services/api"
+import { useSchoolData } from "../context/SchoolDataContext"
+import TeacherDeactivationModal from "../components/TeacherDeactivationModal"
 import {
   getDayName,
   isValidIsoDate,
@@ -48,21 +48,29 @@ function deduplicateSubjects(raw: string): string[] {
 }
 
 function Teachers() {
-  const [teachers, setTeachers] = useState<Teacher[]>([])
-  const [unavailabilities, setUnavailabilities] = useState<
-    TeacherUnavailability[]
-  >([])
+  const {
+    teachers,
+    timetables,
+    unavailabilities,
+    deactivations,
+    lifetimeCounts,
+    loading,
+    connected,
+    error: coreError,
+    setTeachers,
+    setUnavailabilities,
+    refreshCoreData,
+  } = useSchoolData()
+
   const [teacherSearch, setTeacherSearch] = useState("")
   const [name, setName] = useState("")
   const [subjects, setSubjects] = useState("")
   const [editingId, setEditingId] = useState<string | null>(null)
   const [error, setError] = useState("")
   const [success, setSuccess] = useState("")
-  const [databaseStatus, setDatabaseStatus] = useState(
-    "Checking Supabase connection..."
-  )
   const [saving, setSaving] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const [deactivatingTeacher, setDeactivatingTeacher] =
+    useState<Teacher | null>(null)
 
   // Period-level unavailability state
   const [unavailTeacherId, setUnavailTeacherId] = useState("")
@@ -79,56 +87,37 @@ function Teachers() {
     null
   )
 
+  const databaseStatus = loading
+    ? "Checking Supabase connection..."
+    : connected
+      ? "Connected to Supabase"
+      : "Supabase connection failed"
+
+  const teacherNameMap = useMemo(
+    () => new Map(teachers.map((teacher) => [teacher.id, teacher.name])),
+    [teachers]
+  )
+
+  const activeDeactivationByTeacher = useMemo(() => {
+    const map = new Map<string, (typeof deactivations)[number]>()
+    for (const item of deactivations) {
+      if (item.active && !map.has(item.teacherId)) {
+        map.set(item.teacherId, item)
+      }
+    }
+    return map
+  }, [deactivations])
+
   async function refreshAll() {
-    setLoading(true)
+    setError("")
     try {
-      const [teacherData, unavailabilityData] = await Promise.all([
-        fetchCloudTeachers(),
-        fetchTeacherUnavailabilities(),
-      ])
-      setTeachers(teacherData)
-      setUnavailabilities(unavailabilityData)
-      setDatabaseStatus("Connected to Supabase")
-      setError("")
+      await refreshCoreData(true)
     } catch (err) {
-      setDatabaseStatus("Supabase connection failed")
       setError(
         err instanceof Error ? err.message : "Unable to load teachers."
       )
-    } finally {
-      setLoading(false)
     }
   }
-
-  useEffect(() => {
-    let mounted = true
-    async function loadTeachers() {
-      try {
-        const [teacherData, unavailabilityData] = await Promise.all([
-          fetchCloudTeachers(),
-          fetchTeacherUnavailabilities(),
-        ])
-        if (!mounted) return
-        setTeachers(teacherData)
-        setUnavailabilities(unavailabilityData)
-        setDatabaseStatus("Connected to Supabase")
-        setError("")
-      } catch (err) {
-        console.error("Failed to load cloud teachers:", err)
-        if (!mounted) return
-        setDatabaseStatus("Supabase connection failed")
-        setError(
-          err instanceof Error ? err.message : "Unable to load teachers."
-        )
-      } finally {
-        if (mounted) setLoading(false)
-      }
-    }
-    void loadTeachers()
-    return () => {
-      mounted = false
-    }
-  }, [])
 
   function resetForm() {
     setName("")
@@ -149,9 +138,7 @@ function Teachers() {
   }
 
   function getTeacherName(id: string): string {
-    return (
-      teachers.find((teacher) => teacher.id === id)?.name ?? "Unknown Teacher"
-    )
+    return teacherNameMap.get(id) ?? "Unknown Teacher"
   }
 
   function toggleUnavailPeriod(period: number) {
@@ -167,15 +154,13 @@ function Teachers() {
     if (saving || loading) return
     setError("")
     setSuccess("")
-
     const cleanName = name.trim()
     const subjectList = deduplicateSubjects(subjects)
-
     if (!cleanName || subjectList.length === 0) {
       setError("Enter a teacher name and at least one subject.")
       return
     }
-    if (databaseStatus !== "Connected to Supabase") {
+    if (!connected) {
       setError("Supabase is unavailable. Check your connection and reload.")
       return
     }
@@ -188,28 +173,13 @@ function Teachers() {
       } else {
         await createCloudTeacher(cleanName, subjectList)
       }
-
       resetForm()
       setSuccess(
         wasEditing
           ? "Teacher updated successfully in Supabase!"
           : "Teacher added successfully to Supabase!"
       )
-
-      try {
-        const updatedTeachers = await fetchCloudTeachers()
-        setTeachers(updatedTeachers)
-        setDatabaseStatus("Connected to Supabase")
-      } catch (refreshError) {
-        console.error(
-          "Teacher saved, but list refresh failed:",
-          refreshError
-        )
-        setDatabaseStatus("Supabase connection failed")
-        setError(
-          "Teacher was saved, but the list could not refresh. Reload the page before trying again."
-        )
-      }
+      await refreshCoreData(true)
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unable to save teacher.")
     } finally {
@@ -217,30 +187,28 @@ function Teachers() {
     }
   }
 
-  async function handleStatusChange(teacher: Teacher) {
-    if (saving || loading || databaseStatus !== "Connected to Supabase") return
-    const newStatus = !teacher.active
-    if (!newStatus && !window.confirm(`Deactivate ${teacher.name}?`)) return
+  async function handleReactivate(teacher: Teacher) {
+    if (saving || loading || !connected) return
+    if (
+      !window.confirm(
+        `Reactivate ${teacher.name} and restore all temporarily substituted timetable periods back to ${teacher.name}?`
+      )
+    ) {
+      return
+    }
 
     setSaving(true)
     setError("")
     setSuccess("")
     try {
-      const updatedTeacher = await updateCloudTeacherStatus(
-        teacher.id,
-        newStatus
-      )
-      setTeachers((previous) =>
-        previous.map((item) =>
-          item.id === updatedTeacher.id ? updatedTeacher : item
-        )
-      )
+      await reactivateTeacherWithRestore(teacher.id)
+      await refreshCoreData(true)
       setSuccess(
-        `${teacher.name} ${newStatus ? "activated" : "deactivated"} successfully in Supabase!`
+        `${teacher.name} reactivated and all temporary timetable overrides restored cleanly.`
       )
     } catch (err) {
       setError(
-        err instanceof Error ? err.message : "Unable to change teacher status."
+        err instanceof Error ? err.message : "Unable to reactivate teacher."
       )
     } finally {
       setSaving(false)
@@ -248,7 +216,7 @@ function Teachers() {
   }
 
   async function handleDelete(teacher: Teacher) {
-    if (saving || loading || databaseStatus !== "Connected to Supabase") return
+    if (saving || loading || !connected) return
     if (
       !window.confirm(
         `Permanently delete ${teacher.name}? This cannot be undone.`
@@ -289,8 +257,7 @@ function Teachers() {
     if (savingUnavail || loading) return
     setUnavailError("")
     setUnavailSuccess("")
-
-    if (databaseStatus !== "Connected to Supabase") {
+    if (!connected) {
       setUnavailError("Supabase is unavailable. Check your connection and reload.")
       return
     }
@@ -349,13 +316,10 @@ function Teachers() {
           normalizeSlotText(unavailDay)
         )
       })
-
       if (impactedReliefs.length > 0) {
         const preview = impactedReliefs
           .slice(0, 4)
-          .map(
-            (item) => `${item.date} P${item.period} (${item.className})`
-          )
+          .map((item) => `${item.date} P${item.period} (${item.className})`)
           .join(", ")
         const approved = window.confirm(
           `${getTeacherName(unavailTeacherId)} currently has ${impactedReliefs.length} existing relief assignment(s) overlapping these periods (${preview}).\n\n` +
@@ -372,7 +336,6 @@ function Teachers() {
         periods: unavailPeriods,
         reason: unavailReason.trim(),
       })
-
       setUnavailabilities((previous) => [created, ...previous])
       setUnavailPeriods([])
       setUnavailReason("")
@@ -401,7 +364,6 @@ function Teachers() {
     ) {
       return
     }
-
     setDeletingUnavailId(record.id)
     setUnavailError("")
     setUnavailSuccess("")
@@ -422,14 +384,22 @@ function Teachers() {
     }
   }
 
-  const connected = databaseStatus === "Connected to Supabase"
-  const activeTeachers = teachers.filter((teacher) => teacher.active)
-  const searchQuery = teacherSearch.trim().toLowerCase()
-  const filteredTeachers = teachers.filter((teacher) =>
-    `${teacher.name} ${teacher.subjects.join(" ")}`
-      .toLowerCase()
-      .includes(searchQuery)
+  const activeTeachers = useMemo(
+    () => teachers.filter((teacher) => teacher.active),
+    [teachers]
   )
+  const searchQuery = teacherSearch.trim().toLowerCase()
+  const filteredTeachers = useMemo(
+    () =>
+      teachers.filter((teacher) =>
+        `${teacher.name} ${teacher.subjects.join(" ")}`
+          .toLowerCase()
+          .includes(searchQuery)
+      ),
+    [teachers, searchQuery]
+  )
+
+  const combinedError = error || coreError
 
   return (
     <section className="space-y-6">
@@ -439,8 +409,9 @@ function Teachers() {
             Teacher Management
           </h1>
           <p className="mt-1 text-slate-400">
-            Add and update teachers, and configure period-level unavailability in
-            your school&apos;s cloud database.
+            Add and update teachers, manage custom-period deactivations with
+            automatic substitute assignment, and configure period-level
+            unavailability.
           </p>
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <span
@@ -517,9 +488,9 @@ function Teachers() {
           </p>
         </div>
 
-        {error && (
+        {combinedError && (
           <p role="alert" className="text-sm text-red-400">
-            {error}
+            {combinedError}
           </p>
         )}
         {success && (
@@ -540,7 +511,6 @@ function Teachers() {
                 ? "Save Changes"
                 : "Add Teacher"}
           </button>
-
           {editingId && (
             <button
               type="button"
@@ -840,6 +810,10 @@ function Teachers() {
               const teacherUnavailCount = unavailabilities.filter(
                 (item) => item.teacherId === teacher.id
               ).length
+              const activeDeactivation = activeDeactivationByTeacher.get(
+                teacher.id
+              )
+
               return (
                 <div
                   key={teacher.id}
@@ -860,15 +834,31 @@ function Teachers() {
                             : "text-xs text-amber-400"
                         }
                       >
-                        {teacher.active ? "Active" : "Inactive"}
+                        {teacher.active ? "Active" : "Deactivated"}
                       </span>
                       {teacherUnavailCount > 0 && (
                         <span className="text-xs text-amber-300">
                           • {teacherUnavailCount} period unavailability rule(s)
                         </span>
                       )}
+                      {activeDeactivation && (
+                        <span className="text-xs text-amber-200">
+                          • Custom Period: {activeDeactivation.startDate} to{" "}
+                          {activeDeactivation.endDate} (
+                          {
+                            activeDeactivation.overrides.filter((o) => o.active)
+                              .length
+                          }{" "}
+                          substituted periods
+                          {activeDeactivation.reason
+                            ? ` — ${activeDeactivation.reason}`
+                            : ""}
+                          )
+                        </span>
+                      )}
                     </div>
                   </div>
+
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
@@ -878,16 +868,27 @@ function Teachers() {
                     >
                       Edit
                     </button>
-                    <button
-                      type="button"
-                      disabled={saving || !connected || loading}
-                      onClick={() => {
-                        void handleStatusChange(teacher)
-                      }}
-                      className="rounded-lg bg-slate-600 px-3 py-2 text-sm text-white hover:bg-slate-500 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {teacher.active ? "Deactivate" : "Activate"}
-                    </button>
+                    {teacher.active ? (
+                      <button
+                        type="button"
+                        disabled={saving || !connected || loading}
+                        onClick={() => setDeactivatingTeacher(teacher)}
+                        className="rounded-lg bg-amber-600 px-3 py-2 text-sm font-medium text-white hover:bg-amber-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Deactivate
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={saving || !connected || loading}
+                        onClick={() => {
+                          void handleReactivate(teacher)
+                        }}
+                        className="rounded-lg bg-green-600 px-3 py-2 text-sm font-medium text-white hover:bg-green-500 disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        Reactivate
+                      </button>
+                    )}
                     <button
                       type="button"
                       disabled={saving || !connected}
@@ -905,6 +906,21 @@ function Teachers() {
           </div>
         )}
       </div>
+
+      <TeacherDeactivationModal
+        teacher={deactivatingTeacher}
+        teachers={teachers}
+        timetables={timetables}
+        unavailabilities={unavailabilities}
+        deactivations={deactivations}
+        lifetimeCounts={lifetimeCounts}
+        onClose={() => setDeactivatingTeacher(null)}
+        onDeactivated={async (statusMessage) => {
+          await refreshCoreData(true)
+          setError("")
+          setSuccess(statusMessage)
+        }}
+      />
     </section>
   )
 }

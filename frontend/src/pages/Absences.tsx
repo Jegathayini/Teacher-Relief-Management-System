@@ -1,26 +1,19 @@
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { FormEvent } from "react"
 import {
-  fetchTeachers,
-  fetchTimetables,
   fetchAbsences,
   createAbsence,
   fetchReliefAssignments,
   deleteAbsence,
-  fetchTeacherUnavailabilities,
 } from "../services/api"
-import type {
-  Teacher,
-  TimetableEntry,
-  Absence,
-  ReliefAssignment,
-  TeacherUnavailability,
-} from "../types"
+import type { Absence, ReliefAssignment, TimetableEntry } from "../types"
+import { useSchoolData } from "../context/SchoolDataContext"
 import {
   normalizeSlotText,
   getDayName,
   isValidIsoDate,
   isReliefConflict,
+  getActiveDeactivationForTeacherOnDate,
 } from "../utils/reliefEngine"
 
 const ALL_PERIODS = [1, 2, 3, 4, 5, 6, 7, 8]
@@ -35,17 +28,20 @@ function getToday(): string {
 }
 
 function Absences() {
-  const [teachers, setTeachers] = useState<Teacher[]>([])
-  const [timetables, setTimetables] = useState<TimetableEntry[]>([])
+  const {
+    teachers,
+    timetables,
+    unavailabilities,
+    deactivations,
+    connected,
+    loading: coreLoading,
+    error: coreError,
+    refreshCoreData,
+  } = useSchoolData()
+
   const [absences, setAbsences] = useState<Absence[]>([])
   const [assignments, setAssignments] = useState<ReliefAssignment[]>([])
-  const [unavailabilities, setUnavailabilities] = useState<
-    TeacherUnavailability[]
-  >([])
-  const [databaseStatus, setDatabaseStatus] = useState(
-    "Loading Supabase data..."
-  )
-
+  const [dailyLoading, setDailyLoading] = useState(true)
   const [date, setDate] = useState(getToday)
   const [teacherId, setTeacherId] = useState("")
   const [reason, setReason] = useState("")
@@ -53,7 +49,6 @@ function Absences() {
   const [selectedPeriods, setSelectedPeriods] = useState<number[]>([
     ...ALL_PERIODS,
   ])
-
   const [message, setMessage] = useState("")
   const [error, setError] = useState("")
   const [isSaving, setIsSaving] = useState(false)
@@ -62,70 +57,160 @@ function Absences() {
   useEffect(() => {
     let mounted = true
 
-    async function loadData() {
+    async function loadDailyRecords() {
+      setDailyLoading(true)
       try {
-        const [
-          loadedTeachers,
-          loadedTimetables,
-          loadedAbsences,
-          loadedAssignments,
-          loadedUnavailabilities,
-        ] = await Promise.all([
-          fetchTeachers(),
-          fetchTimetables(),
+        const [loadedAbsences, loadedAssignments] = await Promise.all([
           fetchAbsences(),
           fetchReliefAssignments(),
-          fetchTeacherUnavailabilities(),
         ])
-
         if (!mounted) return
-
-        setTeachers(loadedTeachers)
-        setTimetables(loadedTimetables)
         setAbsences(loadedAbsences)
         setAssignments(loadedAssignments)
-        setUnavailabilities(loadedUnavailabilities)
-        setDatabaseStatus("Connected to Supabase")
+        setError("")
       } catch (loadError) {
         console.error("Failed to load absence data:", loadError)
         if (mounted) {
-          setDatabaseStatus("Supabase connection failed")
           setError(
             loadError instanceof Error
               ? loadError.message
-              : "Failed to load data."
+              : "Failed to load absence records."
           )
         }
+      } finally {
+        if (mounted) setDailyLoading(false)
       }
     }
 
-    void loadData()
+    void loadDailyRecords()
     return () => {
       mounted = false
     }
   }, [])
 
+  const databaseStatus =
+    coreLoading || dailyLoading
+      ? "Loading Supabase data..."
+      : connected
+        ? "Connected to Supabase"
+        : "Supabase connection failed"
+
   const validDate = isValidIsoDate(date)
   const dayName = validDate ? getDayName(date) : ""
   const normalizedDay = normalizeSlotText(dayName)
+  const cleanDate = date.trim()
 
-  const dailyAbsences = validDate
-    ? absences.filter((absence) => absence.date.trim() === date.trim())
-    : []
+  const teacherMap = useMemo(
+    () => new Map(teachers.map((teacher) => [teacher.id, teacher])),
+    [teachers]
+  )
 
-  const dailyUnavailabilities = validDate
-    ? unavailabilities.filter(
-        (item) =>
-          (item.scope === "date" && (item.date ?? "").trim() === date.trim()) ||
-          (item.scope === "weekly" &&
-            normalizeSlotText(item.day) === normalizedDay)
-      )
-    : []
+  const sortedActiveTeachers = useMemo(
+    () =>
+      teachers
+        .filter((teacher) => teacher.active)
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [teachers]
+  )
+
+  const dailyAbsences = useMemo(
+    () =>
+      validDate
+        ? absences.filter((absence) => absence.date.trim() === cleanDate)
+        : [],
+    [absences, cleanDate, validDate]
+  )
+
+  const dailyUnavailabilities = useMemo(
+    () =>
+      validDate
+        ? unavailabilities.filter(
+            (item) =>
+              (item.scope === "date" &&
+                (item.date ?? "").trim() === cleanDate) ||
+              (item.scope === "weekly" &&
+                normalizeSlotText(item.day) === normalizedDay)
+          )
+        : [],
+    [unavailabilities, validDate, cleanDate, normalizedDay]
+  )
+
+  const splitSlotKeys = useMemo(() => {
+    const counts = new Map<string, number>()
+    if (!normalizedDay) return new Set<string>()
+    for (const entry of timetables) {
+      if (normalizeSlotText(entry.day) !== normalizedDay) continue
+      const key = `${entry.period}:${normalizeSlotText(entry.className)}`
+      counts.set(key, (counts.get(key) ?? 0) + 1)
+    }
+    const split = new Set<string>()
+    counts.forEach((count, key) => {
+      if (count > 1) split.add(key)
+    })
+    return split
+  }, [timetables, normalizedDay])
+
+  const assignmentSlotMap = useMemo(() => {
+    const map = new Map<string, ReliefAssignment>()
+    if (!validDate) return map
+    for (const assignment of assignments) {
+      if (assignment.date.trim() !== cleanDate) continue
+      const key = `${assignment.absentTeacherId}:${assignment.period}:${normalizeSlotText(
+        assignment.className
+      )}`
+      map.set(key, assignment)
+    }
+    return map
+  }, [assignments, cleanDate, validDate])
+
+  const conflictAssignmentIds = useMemo(() => {
+    if (!validDate) return new Set<string>()
+    return new Set(
+      assignments
+        .filter(
+          (assignment) =>
+            assignment.date.trim() === cleanDate &&
+            isReliefConflict(
+              assignment.reliefTeacherId,
+              date,
+              assignment.period,
+              timetables,
+              absences,
+              assignments,
+              assignment.id,
+              unavailabilities,
+              teachers,
+              deactivations
+            )
+        )
+        .map((assignment) => assignment.id)
+    )
+  }, [
+    validDate,
+    assignments,
+    cleanDate,
+    date,
+    timetables,
+    absences,
+    unavailabilities,
+    teachers,
+    deactivations,
+  ])
+
+  const conflictingAssignments = useMemo(
+    () =>
+      validDate
+        ? assignments.filter(
+            (assignment) =>
+              assignment.date.trim() === cleanDate &&
+              conflictAssignmentIds.has(assignment.id)
+          )
+        : [],
+    [validDate, assignments, cleanDate, conflictAssignmentIds]
+  )
 
   function getTeacherName(id: string): string {
-    return (
-      teachers.find((teacher) => teacher.id === id)?.name ?? "Unknown Teacher"
-    )
+    return teacherMap.get(id)?.name ?? "Unknown Teacher"
   }
 
   function handleAbsenceModeChange(mode: AbsenceMode) {
@@ -162,66 +247,48 @@ function Absences() {
   }
 
   function isSplitPeriod(entry: TimetableEntry): boolean {
-    if (!normalizedDay) return false
-    const normalizedClass = normalizeSlotText(entry.className)
-    return (
-      timetables.filter(
-        (other) =>
-          normalizeSlotText(other.day) === normalizedDay &&
-          other.period === entry.period &&
-          normalizeSlotText(other.className) === normalizedClass
-      ).length > 1
+    return splitSlotKeys.has(
+      `${entry.period}:${normalizeSlotText(entry.className)}`
     )
   }
 
   function getAssignment(entry: TimetableEntry): ReliefAssignment | undefined {
-    const normalizedClass = normalizeSlotText(entry.className)
-    return assignments.find(
-      (assignment) =>
-        assignment.date.trim() === date.trim() &&
-        assignment.absentTeacherId === entry.teacherId &&
-        assignment.period === entry.period &&
-        normalizeSlotText(assignment.className) === normalizedClass
+    return assignmentSlotMap.get(
+      `${entry.teacherId}:${entry.period}:${normalizeSlotText(entry.className)}`
     )
   }
 
   function isAssignmentConflicted(assignment: ReliefAssignment): boolean {
-    if (!validDate) return false
-    return isReliefConflict(
-      assignment.reliefTeacherId,
-      date,
-      assignment.period,
-      timetables,
-      absences,
-      assignments,
-      assignment.id,
-      unavailabilities,
-      teachers
-    )
+    return conflictAssignmentIds.has(assignment.id)
   }
 
-  const totalAffectedLessons = dailyAbsences.reduce(
-    (total, absence) => total + getAffectedLessons(absence).length,
-    0
+  const totalAffectedLessons = useMemo(
+    () =>
+      dailyAbsences.reduce(
+        (total, absence) => total + getAffectedLessons(absence).length,
+        0
+      ),
+    [dailyAbsences, timetables, normalizedDay]
   )
 
-  const pendingLessons = dailyAbsences.reduce(
-    (total, absence) =>
-      total +
-      getAffectedLessons(absence).filter((entry) => {
-        const assignment = getAssignment(entry)
-        return !assignment || isAssignmentConflicted(assignment)
-      }).length,
-    0
+  const pendingLessons = useMemo(
+    () =>
+      dailyAbsences.reduce(
+        (total, absence) =>
+          total +
+          getAffectedLessons(absence).filter((entry) => {
+            const assignment = getAssignment(entry)
+            return !assignment || isAssignmentConflicted(assignment)
+          }).length,
+        0
+      ),
+    [dailyAbsences, timetables, normalizedDay, assignmentSlotMap, conflictAssignmentIds]
   )
 
-  const conflictingAssignments = validDate
-    ? assignments.filter(
-        (assignment) =>
-          assignment.date.trim() === date.trim() &&
-          isAssignmentConflicted(assignment)
-      )
-    : []
+  const selectedTeacherDeactivation =
+    teacherId && validDate
+      ? getActiveDeactivationForTeacherOnDate(teacherId, date, deactivations)
+      : undefined
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -229,7 +296,7 @@ function Absences() {
     setError("")
     setMessage("")
 
-    if (databaseStatus !== "Connected to Supabase") {
+    if (!connected) {
       setError("Supabase is not connected.")
       return
     }
@@ -237,10 +304,8 @@ function Absences() {
       setError("Please select a valid date.")
       return
     }
-    if (
-      !teacherId ||
-      !teachers.some((teacher) => teacher.id === teacherId && teacher.active)
-    ) {
+    const chosenTeacher = teacherMap.get(teacherId)
+    if (!teacherId || !chosenTeacher?.active) {
       setError("Please select an active teacher.")
       return
     }
@@ -251,27 +316,21 @@ function Absences() {
 
     setIsSaving(true)
     try {
-      const [
-        currentAbsences,
-        currentAssignments,
-        currentUnavailabilities,
-      ] = await Promise.all([
+      const [currentAbsences, currentAssignments] = await Promise.all([
         fetchAbsences(),
         fetchReliefAssignments(),
-        fetchTeacherUnavailabilities(),
+        refreshCoreData(true),
       ])
       setAbsences(currentAbsences)
       setAssignments(currentAssignments)
-      setUnavailabilities(currentUnavailabilities)
 
       const existing = currentAbsences.find(
         (absence) =>
-          absence.teacherId === teacherId && absence.date.trim() === date.trim()
+          absence.teacherId === teacherId && absence.date.trim() === cleanDate
       )
       const additionalPeriods = selectedPeriods.filter(
         (period) => !existing?.absentPeriods.includes(period)
       )
-
       if (additionalPeriods.length === 0) {
         setError(
           "All selected periods are already recorded for this teacher on this date."
@@ -281,11 +340,10 @@ function Absences() {
 
       const impactedAssignments = currentAssignments.filter(
         (assignment) =>
-          assignment.date.trim() === date.trim() &&
+          assignment.date.trim() === cleanDate &&
           assignment.reliefTeacherId === teacherId &&
           additionalPeriods.includes(assignment.period)
       )
-
       if (impactedAssignments.length > 0) {
         const details = impactedAssignments
           .map((assignment) => `P${assignment.period} (${assignment.className})`)
@@ -314,7 +372,6 @@ function Absences() {
       setTeacherId("")
       setReason("")
       handleAbsenceModeChange("full")
-
       setMessage(
         impactedAssignments.length > 0
           ? `Absence saved. ${impactedAssignments.length} conflicting relief assignment(s) require administrator-confirmed replacement.`
@@ -347,14 +404,13 @@ function Absences() {
     if (isDeleting) return
     setError("")
     setMessage("")
-
     if (
       !window.confirm(
         `Remove the entire absence record for ${getTeacherName(absence.teacherId)} on ${absence.date}?`
       )
-    )
+    ) {
       return
-
+    }
     setIsDeleting(true)
     try {
       await deleteAbsence(absence.id)
@@ -396,6 +452,15 @@ function Absences() {
         </p>
       </div>
 
+      {coreError && (
+        <p
+          role="alert"
+          className="rounded-lg border border-red-800 bg-red-950 p-4 text-sm text-red-300"
+        >
+          {coreError}
+        </p>
+      )}
+
       <div className="grid gap-4 md:grid-cols-3">
         <div className="rounded-xl bg-slate-800 p-5">
           <p className="text-sm text-slate-400">Absent Teachers</p>
@@ -426,7 +491,6 @@ function Absences() {
         <h2 className="text-lg font-semibold text-white">
           Mark Teacher Absent
         </h2>
-
         <div className="grid gap-4 md:grid-cols-2">
           <div>
             <label
@@ -448,7 +512,6 @@ function Absences() {
               className="w-full rounded-lg bg-slate-700 p-3 text-white"
             />
           </div>
-
           <div>
             <label
               htmlFor="absent-teacher"
@@ -464,15 +527,19 @@ function Absences() {
               className="w-full rounded-lg bg-slate-700 p-3 text-white"
             >
               <option value="">Select teacher</option>
-              {teachers
-                .filter((teacher) => teacher.active)
-                .sort((a, b) => a.name.localeCompare(b.name))
-                .map((teacher) => (
-                  <option key={teacher.id} value={teacher.id}>
-                    {teacher.name}
-                  </option>
-                ))}
+              {sortedActiveTeachers.map((teacher) => (
+                <option key={teacher.id} value={teacher.id}>
+                  {teacher.name}
+                </option>
+              ))}
             </select>
+            {selectedTeacherDeactivation && (
+              <p className="mt-2 text-xs text-amber-300">
+                Note: This teacher has an active deactivation period (
+                {selectedTeacherDeactivation.startDate} to{" "}
+                {selectedTeacherDeactivation.endDate}).
+              </p>
+            )}
           </div>
         </div>
 
@@ -574,11 +641,7 @@ function Absences() {
 
         <button
           type="submit"
-          disabled={
-            isSaving ||
-            isDeleting ||
-            databaseStatus !== "Connected to Supabase"
-          }
+          disabled={isSaving || isDeleting || !connected}
           className="rounded-lg bg-cyan-500 px-5 py-3 font-semibold text-slate-950 hover:bg-cyan-400 disabled:cursor-not-allowed disabled:opacity-40"
         >
           {isSaving ? "Saving..." : "Mark Absent"}
@@ -595,9 +658,9 @@ function Absences() {
           </h2>
           <p className="mt-2 text-sm text-slate-300">
             These assigned substitute teachers are absent, unavailable,
-            inactive, or double-booked during their relief periods. An
-            administrator must confirm replacements; no changes are made
-            automatically.
+            inactive, covering a long-term deactivation override, or
+            double-booked during their relief periods. An administrator must
+            confirm replacements; no changes are made automatically.
           </p>
           <ul className="mt-3 space-y-2 text-sm text-white">
             {conflictingAssignments.map((assignment) => (
@@ -692,11 +755,7 @@ function Absences() {
                     </div>
                     <button
                       type="button"
-                      disabled={
-                        isDeleting ||
-                        isSaving ||
-                        databaseStatus !== "Connected to Supabase"
-                      }
+                      disabled={isDeleting || isSaving || !connected}
                       title="Remove the entire Supabase absence record"
                       onClick={() => {
                         void handleRemove(absence)
@@ -722,28 +781,29 @@ function Absences() {
                           const conflict = assignment
                             ? isAssignmentConflicted(assignment)
                             : false
-                          const split = isSplitPeriod(entry)
-
                           return (
                             <div
                               key={entry.id}
-                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-slate-800 p-3"
+                              className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-800 p-3 text-sm"
                             >
                               <div>
-                                <p className="text-sm text-white">
-                                  Period {entry.period} — {entry.className}
-                                  {split && (
-                                    <span className="ml-2 rounded bg-cyan-950 px-2 py-0.5 text-xs text-cyan-300">
-                                      Split Period
-                                    </span>
-                                  )}
-                                </p>
+                                <span className="font-medium text-white">
+                                  Period {entry.period} • {entry.className}
+                                </span>
+                                {isSplitPeriod(entry) && (
+                                  <span className="ml-2 rounded bg-cyan-950 px-2 py-0.5 text-xs text-cyan-300">
+                                    Split Period
+                                  </span>
+                                )}
                                 <p className="text-xs text-slate-400">
                                   {entry.subject}
+                                  {assignment
+                                    ? ` · Relief: ${getTeacherName(assignment.reliefTeacherId)}`
+                                    : ""}
                                 </p>
                               </div>
                               <span
-                                className={`text-sm ${
+                                className={`font-medium ${
                                   conflict
                                     ? "text-red-400"
                                     : assignment
