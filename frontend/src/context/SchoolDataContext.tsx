@@ -81,7 +81,17 @@ export function SchoolDataProvider({ children }: { children: ReactNode }) {
     schoolName: "School Administration",
   })
 
-  snapshotRef.current = {
+  useEffect(() => {
+    snapshotRef.current = {
+      teachers,
+      timetables,
+      schoolConfig,
+      unavailabilities,
+      deactivations,
+      lifetimeCounts,
+      schoolName,
+    }
+  }, [
     teachers,
     timetables,
     schoolConfig,
@@ -89,7 +99,7 @@ export function SchoolDataProvider({ children }: { children: ReactNode }) {
     deactivations,
     lifetimeCounts,
     schoolName,
-  }
+  ])
 
   const refreshCoreData = useCallback(
     async (force = false): Promise<CoreDataSnapshot> => {
@@ -141,6 +151,7 @@ export function SchoolDataProvider({ children }: { children: ReactNode }) {
           setDeactivations(loadedDeactivations)
           setLifetimeCounts(loadedCounts)
           setSchoolName(loadedSchoolName)
+          snapshotRef.current = nextSnapshot
           setConnected(true)
           setError("")
           loadedRef.current = true
