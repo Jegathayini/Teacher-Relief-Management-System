@@ -1,1277 +1,776 @@
-# 🚀 ReliefMS — Smart Teacher Relief Management System
+<div align="center">
 
-**A cloud-based school management application for organizing teacher timetables, tracking absences, identifying available teachers, and managing substitute teacher assignments efficiently.**
+# 🚀 ReliefMS V2 — Smart Teacher Relief Management System
 
-ReliefMS simplifies the process of managing teacher absences and arranging temporary relief assignments. Instead of manually checking timetables, searching for free periods, and distributing relief duties, school administrators can manage these tasks through a centralized web application.
+**A cloud-based school administration platform for managing teacher timetables, partial-day and unplanned absences, temporary teacher deactivations, smart conflict-free substitute matching, and printable relief reporting.**
 
-Built with **React, TypeScript, Tailwind CSS, and Supabase**, ReliefMS focuses on making daily school operations more organized, efficient, and accessible.
+[![Live App](https://img.shields.io/badge/Live%20App-Cloudflare%20Pages-cyan?style=for-the-badge)](https://teacher-relief-management-system.pages.dev/)
+[![Interactive Demo](https://img.shields.io/badge/Interactive%20Demo-GitHub%20Pages-blue?style=for-the-badge)](https://jegathayini.github.io/Teacher-Relief-Management-System/)
+[![React](https://img.shields.io/badge/React-19-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL%20%26%20Auth-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com/)
 
----
-
-## 🌐 Live Application
-
-### 🚀 Full Application
-
-**[Explore ReliefMS — Live Application](https://teacher-relief-management-system.pages.dev/)**
-
-The full application is deployed through Cloudflare Pages and uses Supabase for authentication and cloud database operations.
-
-### 👀 Guest Demo
-
-**[Explore the Guest Demo](https://jegathayini.github.io/Teacher-Relief-Management-System/)**
-
-The guest demo provides an opportunity to explore the interface and understand the system's workflow without accessing the actual school administration environment.
-
-> **Demo notice:** The guest demo is intended for demonstration purposes and uses fictional data. It is separate from the authenticated application and should not be used to enter real teacher information, school timetables, or confidential records.
-
-### 💻 GitHub Repository
-
-**[Teacher-Relief-Management-System](https://github.com/Jegathayini/Teacher-Relief-Management-System)**
+</div>
 
 ---
 
-## 💙 Welcome to ReliefMS!
+I built **ReliefMS** to take the guesswork, paper shuffling, and scheduling mistakes out of daily substitute teacher arrangements. **Version 2** significantly expands the original release with real-world scheduling edge cases—including partial-day absences, recurring period unavailability, custom-period teacher deactivations with temporary substitute overrides, unplanned absence cascade handling, split-period conflict checks, PDF/printable reports, and an integrated **`sessionStorage`-backed interactive guest demo**.
 
-I built **ReliefMS** to simplify the daily process of arranging teacher relief when teachers are absent from school.
+<a id="live-application"></a>
 
-In a school, administrators often need to check several timetables, identify teachers who are free during a particular period, ensure that they are not already assigned elsewhere, and distribute relief duties fairly.
+## 🌐 Live Application & Interactive Demo
 
-ReliefMS brings these tasks together in one digital system.
+### 🚀 Full Authenticated Application
 
-👨‍💼 **School Administrators:** Manage teachers, timetables, absences, relief assignments, reports, and academic-year information.
+**[Launch ReliefMS — Live Application ↗](https://teacher-relief-management-system.pages.dev/)**
 
-🏫 **Schools:** Organize daily relief arrangements and maintain historical records.
+The production school administration portal is hosted on **Cloudflare Pages** and connects directly to **Supabase** for authenticated access (`Supabase Auth`), school-scoped **Row Level Security (RLS)**, and transactional **PostgreSQL RPC** workflows.
 
-👩‍💻 **Developers:** Explore the source code, understand the application architecture, and contribute improvements.
+### 👀 Interactive Guest Demo (`sessionStorage`)
 
-> 💡 New here? Start with the Overview and Key Features sections, then follow Installation and Configuration to set up your own development environment.
+**[Launch Interactive Guest Demo ↗](https://jegathayini.github.io/Teacher-Relief-Management-System/)**  
+*(Also served at `/demo` on the Cloudflare Pages deployment via `demo.html`.)*
+
+Version 2 replaces the legacy read-only demo copy with a **fully interactive browser-only demo** powered by `sessionStorage` and seeded with fictional data (*Oakridge Valley High School*). Visitors can test real administrative workflows—creating teachers, editing 40-period timetables, recording absences and period unavailabilities, assigning substitutes, deactivating staff with period overrides, exporting daily relief PDFs, and rolling over the academic year—without logging in or affecting any database.
+
+> ⚠️ **Demo safety notice:** The guest demo runs purely inside your browser tab using `sessionStorage` and fictional sample records. Refreshing or reloading the page automatically resets the sandbox back to its initial state. **Never enter real teacher names, school schedules, credentials, or confidential data into the public demo.**
+
+### 💻 Source Repository
+
+**[GitHub — Jegathayini/Teacher-Relief-Management-System ↗](https://github.com/Jegathayini/Teacher-Relief-Management-System)**
 
 ---
+
+### 💙 Welcome to ReliefMS V2!
+
+In many schools, arranging daily relief when teachers are away requires checking multiple paper or spreadsheet timetables, scanning who has a free period, double-checking whether someone is already assigned to another class or supervision duty, and trying to keep extra relief duties fair across the staff.
+
+ReliefMS digitizes and centralizes this entire workflow for:
+
+- **👩‍💼 School Administrators:** Manage staff, classes, 40-period timetables, planned/unplanned absences, temporary deactivations, relief assignments, PDF notices, and yearly transitions from one interface.
+- **🏫 School Leadership:** Maintain permanent weekly timetables untouched while keeping clear daily, monthly, annual, and cumulative lifetime relief records.
+- **👩‍💻 Developers:** Explore a modular React 19 + TypeScript + Tailwind CSS v4 architecture featuring a shared `SchoolDataContext`, lazy-loaded views, deterministic relief ranking logic (`reliefEngine.ts`), transactional Supabase RPCs, and a decoupled `sessionStorage` demo engine.
+
+> 💡 **New here?** Review [What's New in Version 2](#whats-new-in-version-2) and [Core Features & Modules](#core-features-and-modules), try out the [Interactive Guest Demo](#interactive-guest-demo-detail), and follow [Installation and Configuration](#installation-and-configuration) to deploy your own instance.
+
+---
+
+<a id="table-of-contents"></a>
 
 ## 🧭 Table of Contents
 
-1. [Live Application](#live-application)
-2. [Overview](#overview)
-3. [Key Features](#key-features)
-4. [User Roles](#user-roles)
-5. [Technology Stack](#technology-stack)
-6. [System Architecture](#system-architecture)
-7. [System Workflow](#system-workflow)
-8. [Repository Structure](#repository-structure)
-9. [Requirements](#requirements)
-10. [Installation and Configuration](#installation-and-configuration)
-11. [Database Configuration](#database-configuration)
-12. [Application Usage](#application-usage)
-13. [Typical Workflows](#typical-workflows)
-14. [Security and Privacy](#security-and-privacy)
-15. [Testing](#testing)
-16. [Troubleshooting](#troubleshooting)
-17. [Customization](#customization)
-18. [Limitations and Roadmap](#limitations-and-roadmap)
-19. [Contributing](#contributing)
-20. [Feedback and Bug Reports](#feedback-and-bug-reports)
+1. [Live Application & Interactive Demo](#live-application)
+2. [What's New in Version 2](#whats-new-in-version-2)
+3. [Overview & Project Purpose](#overview)
+4. [Core Features & Module Breakdown](#core-features-and-modules)
+5. [Interactive Guest Demo Architecture (`sessionStorage`)](#interactive-guest-demo-detail)
+6. [User Roles & Access Control](#user-roles)
+7. [Technology Stack](#technology-stack)
+8. [System Architecture & Data Flow](#system-architecture)
+9. [System Workflows](#system-workflows)
+10. [Repository Structure](#repository-structure)
+11. [Requirements](#requirements)
+12. [Installation, Setup & Deployment Guide](#installation-and-configuration)
+13. [Database Schema & RPC Reference](#database-configuration)
+14. [Application Usage Guide](#application-usage)
+15. [Security & Privacy](#security-and-privacy)
+16. [Testing & Verification](#testing)
+17. [Troubleshooting](#troubleshooting)
+18. [Customization](#customization)
+19. [Limitations & Roadmap](#limitations-and-roadmap)
+20. [Contributing & Feedback](#contributing)
 21. [Acknowledgements](#acknowledgements)
 22. [Author](#author)
 
 ---
 
-## 🌟 Overview
+<a id="whats-new-in-version-2"></a>
 
-When teachers are absent, school administrators must identify the lessons affected by the absence and arrange suitable replacement teachers.
+## 🆕 What's New in Version 2
 
-The process generally involves:
+Compared to the initial Version 1 release, **Version 2** strengthens every major part of the scheduling engine, database layer, reporting suite, and public demo experience:
 
-- Checking the absent teacher's timetable.
-- Identifying the periods that require relief.
-- Finding teachers who are free during those periods.
-- Checking whether a potential relief teacher has already been assigned.
-- Considering the distribution of relief duties.
-- Confirming and recording the assignments.
-- Maintaining records for future reference and reporting.
+| Area | Version 1 Baseline | Version 2 Upgrade |
+|---|---|---|
+| 👀 **Guest Demo** | Separate static/duplicated demo folder (`reliefms-guest-demo/`) | Integrated **`sessionStorage`-backed interactive demo** (`frontend/src/demo/`) with fictional *Oakridge Valley High School* seed data, automatic reset on page reload, and automated GitHub Pages deployment |
+| 🧑‍🏫 **Teacher Deactivation** | Simple active/inactive toggle | **Custom-period deactivations** (`date_range`, `month`, or `annual`) with per-lesson **temporary substitute overrides** (`TeacherDeactivationModal.tsx`) backed by atomic PostgreSQL RPCs |
+| 📋 **Absence Granularity** | Full-day absence recording | **Period-level & partial-day absences** (`P1–P8` selection with Full Day, First Half, and Second Half presets) plus **Teacher Period Unavailability** (`date`-specific or `weekly` recurring blocks) |
+| 🚨 **Unplanned Reliefs** | Manual step-by-step handling across pages | Dedicated **Unplanned Absences & Relief** screen (`UnplannedReliefs.tsx`) handling unexpected absences, affected classes, and replacement of any relief duties the newly absent teacher was holding |
+| 🔀 **Split Periods & Conflicts** | Basic timetable & relief collision check | Full **split-period detection** (multiple classes/teachers in the same slot) and real-time **relief conflict detection** (`isReliefConflict`) with one-click substitute replacement |
+| 📄 **PDF & Print Reports** | Printable summary tables | **Daily Relief PDF export** (`dailyReliefPdf.ts` via dynamic `jsPDF` import) plus **Monthly & Annual Teacher Reports** (`printTeacherReport.ts`) |
+| ⚡ **Frontend Architecture** | Per-page fetching | Shared **`SchoolDataContext`**, **`React.lazy` + `Suspense`** route code-splitting, strict **Oxlint** setup, and consolidated `frontend/` codebase |
+| 🗄️ **Cloud Schema & RPCs** | Core tables & functions | Idempotent `backend/cloud_setup.sql` adding `teacher_unavailability`, `teacher_deactivations`, `teacher_deactivation_overrides`, `academic_year_state`, RLS policies, and transactional RPCs |
 
-Managing these activities manually can be time-consuming, especially when several teachers are absent on the same day.
+### 🔍 Key Version 2 Enhancements in Detail
 
-**ReliefMS provides a digital solution** by bringing teacher management, timetable scheduling, absence tracking, relief suggestions, assignments, and reporting together in one application.
+1. **Interactive `sessionStorage` Demo (`frontend/src/demo/`):**
+   - Visitors can exercise the full 7-page interface directly from `demo.html` or GitHub Pages without creating an account or connecting to Supabase.
+   - Changes persist across navigation within the session via `sessionStorage` key `reliefms_demo_session_v1`, and cleanly reset to the initial seed dataset on every full browser load, reload, or back-forward cache restore (`pageshow`).
+2. **Teacher Deactivation with Temporary Timetable Overrides:**
+   - When a teacher goes on extended leave (e.g., medical leave, training, maternity leave, or annual sabbatical), administrators can deactivate them for a **date range**, **calendar month**, or **academic year** without deleting or overwriting their permanent weekly timetable.
+   - During deactivation, the modal (`TeacherDeactivationModal.tsx`) evaluates all affected scheduled lessons across that exact date window and suggests non-conflicting substitutes per slot. Upon reactivation, `reactivate_teacher_with_restore` restores active status and closes temporary overrides cleanly.
+3. **Period-Level Unavailability (`date` & `weekly`):**
+   - Teachers who are on campus but unavailable during specific periods (due to exam supervision, department meetings, co-curricular duties, or administrative blocks) can have `TeacherUnavailability` rules recorded for either a **specific ISO date** or a **weekly recurring weekday**.
+   - The relief suggestion engine automatically excludes these periods when recommending substitutes.
+4. **Atomic-Style Unplanned Absence Cascade (`UnplannedReliefs.tsx`):**
+   - If a teacher is suddenly unavailable—even if they were already assigned to cover another teacher's classes earlier that day—**Unplanned Absences & Relief** resolves both:
+     1. Unassigned scheduled lessons on that teacher's own timetable.
+     2. Existing relief duties where that teacher was listed as the substitute, allowing instant reassignment.
+   - Before saving, the page refreshes live school data, re-validates timetable slots and substitute eligibility against `reserved` preview assignments, records the absence, creates new relief assignments, and updates replacements while clearly reporting exact progress if any step fails.
+5. **Split-Period & Real-Time Conflict Intelligence (`reliefEngine.ts`):**
+   - Detects split-period classes (where multiple teachers teach different groups of the same class during the same period) so assignments target the exact absent teacher's lesson rather than treating the whole class slot as blocked.
+   - Evaluates existing assignments via `isReliefConflict` across 7 live checks: teacher active status, active deactivation on that date, partial/full-day absence, period unavailability, regular timetable duty, another relief assignment at the same slot, and active deactivation override duty.
+6. **On-Demand PDF & Printable Administrative Reports:**
+   - **Daily Relief PDF (`dailyReliefPdf.ts`):** Lazily loads `jsPDF` on click (keeping initial page load fast) and builds an A4 landscape report displaying school name, date, weekday, total count, and a clean sorted table (`Period`, `Class`, `Subject`, `Absent Teacher`, `Relief Teacher`).
+   - **Monthly & Annual Teacher Reports (`printTeacherReport.ts`):** Generates formatted HTML print reports summarizing per-teacher absences, absent periods, relief duties covered, and cumulative lifetime relief counts for any selected month or academic year (`2000–2200`).
 
-The application is designed for school-level administration and provides a centralized environment for organizing daily teacher relief operations.
+---
+
+<a id="overview"></a>
+
+## 🌟 Overview & Project Purpose
+
+When a teacher is absent from school—whether planned in advance or reported unexpectedly that morning—administrators have to act quickly to make sure no classroom is left unattended:
+
+1. Check the absent teacher's weekly timetable to identify every teaching period needing cover.
+2. Check which periods are actually affected (full day vs. morning/afternoon half vs. selected periods).
+3. Identify teachers who are free during each period, active, not absent themselves, not committed to recurring/date-specific non-teaching duties, and not already covering another class or extended leave override.
+4. Check whether the newly absent teacher was already assigned to substitute for someone else that day.
+5. Distribute relief duties fairly so the same few teachers are not overloaded.
+6. Keep permanent weekly timetables clean while recording temporary substitutions and generating daily PDF sheets for notice boards or staff distribution.
+
+**ReliefMS V2 solves this problem end to end** in one purpose-built web workspace.
 
 ### 🎯 Project Goals
 
-- Digitize teacher and timetable management.
-- Reduce the time required to arrange relief assignments.
-- Identify suitable teachers based on their timetable availability.
-- Avoid conflicting relief assignments.
-- Support fairer distribution of relief duties.
-- Maintain historical absence and relief assignment records.
-- Provide administrators with useful statistics and reports.
-- Simplify academic-year transitions and timetable preparation.
+- Digitize teacher profiles, subjects, grade/class structures, and 40-period weekly timetables.
+- Support both **planned absences** and **urgent unplanned reliefs**.
+- Handle **partial-day absences**, **period-level unavailability**, and **extended teacher deactivations with overrides**.
+- Prevent double-bookings and highlight scheduling conflicts in real time.
+- Promote fair relief distribution using daily load, cumulative lifetime totals, and subject matching.
+- Generate downloadable **Daily Relief PDFs** and printable **Monthly / Annual Summary Reports**.
+- Provide an authentic, zero-setup **interactive `sessionStorage` demo** so schools and developers can explore every feature safely.
 
 ---
 
-## ✨ Key Features
+<a id="core-features-and-modules"></a>
 
-### 👩‍🏫 1. Teacher Management
+## ✨ Core Features & Module Breakdown
 
-ReliefMS provides a centralized interface for managing teacher information.
+<a id="1-teacher-management"></a>
 
-Features include:
+### 👩‍🏫 1. Teacher Management & Custom Deactivations (`Teachers.tsx`, `TeacherDeactivationModal.tsx`)
 
-- Add new teacher profiles.
-- View teacher information.
-- Manage teacher subjects.
-- Maintain active and inactive teacher status.
-- Organize teacher information for timetable management.
-- Use teacher records throughout the absence and relief workflows.
+- **Profile & Subject Directory:** Add, edit, search, and delete teacher records along with the list of subjects each teacher is qualified to teach.
+- **Active / Inactive Status Control:** Filter active vs. inactive teachers cleanly across all scheduling modules.
+- **Custom-Period Deactivation Modal:**
+  - Choose between **`date_range`** (start & end dates), **`month`** (full calendar month selector), or **`annual`** (rest of the academic year).
+  - Preview all of the teacher's regular timetable slots that fall within the deactivation window.
+  - Assign temporary **override substitutes** per scheduled lesson using `getDeactivationModalSuggestions`, which checks conflicts across the entire date range and prevents double-booking any substitute.
+- **Safe Reactivation:** Reactivate a teacher at any time via `reactivateTeacherWithRestore`, preserving historical audit details while closing active temporary overrides.
 
-Teacher information is maintained centrally so administrators do not need to repeatedly enter the same details when managing daily relief arrangements.
+<a id="2-timetable-management"></a>
 
----
+### 📅 2. Timetable & Grade/Class Management (`Timetables.tsx`, `GradeClassManager.tsx`, `timetableEditing.ts`)
 
-### 📅 2. Timetable Management
+- **School Grade & Class Configuration:** Manage grades (e.g., Grade 9, Grade 10, Grade 11) and individual class sections (e.g., `Grade 10 A`, `Grade 11 Science`) in `GradeClassManager.tsx`.
+- **5-Day × 8-Period Grid (40 Periods/Week):** Covers Monday through Friday, Periods `1` to `8`.
+- **Guided 40-Period Wizard:** Tracks each teacher's weekly timetable completion progress out of 40 periods, allowing administrators to record both teaching lessons and explicit **free periods**.
+- **Lesson Editing & Split-Period Support:** Edit or delete individual timetable entries with validation in `timetableEditing.ts`, preventing accidental teacher double-bookings while supporting **split periods** (multiple teachers teaching parallel groups for the same class slot).
 
-The system allows administrators to create and manage weekly teacher timetables.
+<a id="3-absence-and-unavailability"></a>
 
-Features include:
+### 📋 3. Planned Absences & Period Unavailability (`Absences.tsx`)
 
-- Support for five school days.
-- Support for eight periods per day.
-- Manage teaching periods and free periods.
-- Create weekly teacher schedules.
-- Guided timetable completion using a 40-period wizard.
-- Edit existing timetable entries.
-- Delete timetable entries.
-- Detect timetable conflicts.
-- Identify available teachers based on scheduled teaching periods.
+- **Flexible Period Selection:** Record absences for any subset of Periods `1–8` with one-click presets for **Full Day (1–8)**, **First Half (1–4)**, and **Second Half (5–8)**.
+- **Date & Weekly Recurring Unavailability:** Record `TeacherUnavailability` entries for a **specific date** (`scope: "date"`) or a **recurring weekday** (`scope: "weekly"`) with custom reasons (e.g., *Science Lab Inventory*, *Exam Invigilation*, *Staff Meeting*).
+- **Real-Time Lesson Impact Preview:** Selecting a teacher and date immediately highlights affected lessons and overlapping unavailability periods.
 
-The timetable is one of the main components used by the relief suggestion system.
+<a id="4-unplanned-reliefs"></a>
 
-Accurate timetable information is essential because the system uses it to identify teachers who are potentially available for relief assignments.
+### 🚨 4. Unplanned Absences & Relief Cascade (`UnplannedReliefs.tsx`)
 
----
+- Designed specifically for urgent morning call-outs or mid-day emergencies.
+- Automatically separates duties into three clear panels:
+  1. **Scheduled Lessons Needing Relief** (unassigned classes from the teacher's regular timetable).
+  2. **Existing Relief Duties Requiring Replacement** (cases where the newly absent teacher was already scheduled to cover for someone else).
+  3. **Lessons With Existing Relief Assignments** (already covered lessons, flagging any conflict if the substitute is unavailable).
+- Validates every selection against live data and reserves selected substitutes sequentially in memory (`reserved`) before writing the absence, new relief assignments, and replacements.
 
-### 📝 3. Teacher Absence Management
+<a id="5-smart-relief-matching"></a>
 
-Administrators can record and manage teacher absences.
+### 🤖 5. Smart Relief Suggestion & Conflict-Free Matching Engine (`reliefEngine.ts`, `ReliefAssignments.tsx`)
 
-Features include:
+- **Strict Eligibility Filtering:** `getReliefSuggestions` automatically excludes any teacher who:
+  - Is marked inactive or is the absent teacher themselves.
+  - Has an active deactivation covering that date (`getActiveDeactivationForTeacherOnDate`).
+  - Has an absence overlapping that date and period (`isTeacherAbsentDuringPeriod`).
+  - Has a date-specific or weekly unavailability overlapping that period (`isTeacherUnavailableDuringPeriod`).
+  - Has a regular scheduled lesson on their weekly timetable at that day and period.
+  - Already holds another relief assignment at that date and period.
+  - Is actively covering a temporary deactivation override slot at that day and period (`isTeacherCoveringOverrideOnDate`).
+- **Fairness-First Ranking Order:** Eligible teachers are deterministically sorted by:
+  1. **Lowest relief count on that date** (`reliefCount` ascending).
+  2. **Lowest cumulative lifetime relief count** (`totalReliefCount` ascending, incorporating pending preview selections).
+  3. **Subject match** (`subjectMatch` prioritized when workloads tie).
+  4. **Alphabetical teacher name** (tie-breaker).
+- **Live Conflict Detection & One-Click Replacement:** On `ReliefAssignments.tsx`, existing assignments are continuously checked with `isReliefConflict`; if a previously assigned substitute becomes absent, unavailable, or deactivated, the assignment is highlighted in red so administrators can pick a clean replacement immediately.
 
-- Record daily teacher absences.
-- Select the date of absence.
-- View absence records by date.
-- Identify lessons affected by an absent teacher.
-- Retrieve affected teaching periods from the timetable.
-- Maintain historical absence information.
-- Organize absence information for daily relief planning.
+<a id="6-dashboard-and-reports"></a>
 
-Once an absence is recorded, the system can identify the affected lessons and help administrators proceed with relief arrangements.
+### 📊 6. Dashboard, Daily PDF Export & Full School Summary (`Dashboard.tsx`, `FullSummary.tsx`, `dailyReliefPdf.ts`, `printTeacherReport.ts`)
 
----
+- **Operational Dashboard:** Displays active teacher count, today's absences, pending cover lessons, completed assignments, conflict warnings, and quick-action navigation.
+- **Daily Relief PDF Download:** One-click A4 landscape PDF generation via `downloadDailyReliefPdf` (using `jsPDF` loaded dynamically on demand), sorted cleanly by period, class, and absent teacher.
+- **Searchable Full School Summary:** Five tabbed datasets (**Teachers**, **Absence Records**, **Relief Records**, **Period Unavailability**, **Relief Counts**) with instant keyword filtering across names, dates, classes, subjects, and reasons.
+- **Printable Monthly & Annual Reports:** Open a clean print-ready teacher summary report (`printTeacherReport.ts`) breaking down each teacher's absences, total absent periods, relief duties completed, and lifetime cumulative count.
 
-### 🤖 4. Smart Relief Assignment
+<a id="7-academic-year-management"></a>
 
-ReliefMS helps administrators identify suitable replacement teachers for affected lessons.
+### 🗓️ 7. Academic Year Management (`AcademicYearManager.tsx`)
 
-Features include:
+- Displays the active academic year and start date (`academic_year_state`).
+- Supports guided year rollover (`rolloverAcademicYear`) protected by an explicit typed confirmation (`RESET <NewYear>`) to prevent accidental resets.
+- Transitions year-scoped operational data for the new academic year while preserving teacher profiles and **cumulative lifetime relief counts** across years.
 
-- Identify teachers who are available during affected periods.
-- Generate relief teacher suggestions.
-- Consider teacher availability.
-- Consider relief assignment history when supporting workload distribution.
-- Avoid assigning a teacher to conflicting periods.
-- Prevent overlapping relief assignments.
-- Record temporary relief assignments.
-- Manage confirmed relief assignments.
-- Track relief workloads.
-- Support fairer distribution of relief duties.
-
-The system assists administrators in identifying suitable options. Administrators remain responsible for reviewing and confirming relief assignments.
-
----
-
-### 📊 5. Dashboard and Statistics
-
-The dashboard provides a centralized overview of school relief operations.
-
-Features include:
-
-- View teacher statistics.
-- Monitor teacher absences.
-- Review daily relief information.
-- Track completed relief assignments.
-- Identify pending assignments.
-- Review relief assignment counts.
-- Monitor relief workload distribution.
-- View daily, monthly, and annual information.
-- Maintain lifetime relief assignment counts.
-
-The dashboard helps administrators understand the current state of relief arrangements without manually reviewing individual records.
+> **Rollover note:** Always verify academic-year rollover behavior on a backup or in the guest demo before executing it in a live production school environment.
 
 ---
 
-### 📄 6. Reports and Printable Summaries
+<a id="interactive-guest-demo-detail"></a>
 
-ReliefMS supports reviewing and preparing relief-related summaries.
+## 👀 Interactive Guest Demo Architecture (`sessionStorage`)
 
-Features include:
+Rather than maintaining a separate static copy of the app, Version 2 integrates a faithful interactive demo right inside `frontend/src/demo/` (`demo.html`):
 
-- View daily relief assignment records.
-- Review completed and pending assignments.
-- Monitor relief information over different periods.
-- Generate printable school summaries.
-- Review relief assignment history.
-- Track lifetime relief counts.
+| File | Responsibility |
+|---|---|
+| `frontend/demo.html` | Standalone HTML entry mounting `src/demo/main.tsx` at `#demo-root` |
+| `frontend/src/demo/main.tsx` | Calls `resetDemoSession()` on load and listens to browser `pageshow` (`event.persisted`) so reloads and back/forward restores always start from a clean demo state |
+| `frontend/src/demo/demoSeed.ts` | Generates realistic, fictional **Oakridge Valley High School** data (3 grades, 6 classes, 10 teachers, sample timetables with split periods, sample absences, period unavailabilities, an active deactivation with override, and lifetime counts) anchored around the visitor's current local date |
+| `frontend/src/demo/demoStorage.ts` | Implements all CRUD, unavailability, deactivation/reactivation, replacement, and academic-year rollover operations directly against `sessionStorage` (`reliefms_demo_session_v1`) |
+| `frontend/src/demo/demoHelpers.ts` | Mirrors `reliefEngine.ts` suggestion ranking, split-period checks, and conflict detection cleanly for the demo state |
+| `frontend/src/demo/DemoApp.tsx` | Full 7-tab interactive admin UI mirroring the live application, plus a clear demo banner and manual **Reset Demo Data** button |
+| `frontend/src/demo/DemoDeactivationModal.tsx` | Mirrors `TeacherDeactivationModal.tsx` for testing custom-period deactivations and substitute overrides inside the browser |
 
-Printable summaries can support administrative review and record keeping.
-
----
-
-### 🗓️ 7. Academic Year Management
-
-The system includes academic-year management functionality to support transitions between school years.
-
-Features include:
-
-- Maintain academic-year information.
-- Manage academic-year transitions.
-- Archive timetable records during year transitions.
-- Preserve teacher profiles.
-- Preserve historical relief records.
-- Prepare new timetable schedules for the upcoming academic year.
-
-> **Status note:** The academic-year rollover functionality is implemented but requires final validation before being relied upon for production school operations.
+**Why `sessionStorage` + auto-reset on reload?**
+- Visitors can freely test every mutation (adding teachers, creating absences, assigning reliefs, testing deactivations, downloading PDFs, even running an academic-year reset) without polluting shared state or requiring authentication.
+- Refreshing the browser tab (`F5` / `Cmd+R`) immediately restores the clean *Oakridge Valley High School* dataset so every walkthrough starts fresh.
 
 ---
 
-### ☁️ 8. Cloud-Based Data Management
+<a id="user-roles"></a>
 
-ReliefMS uses Supabase for cloud-based authentication and database operations.
+## 👥 User Roles & Access Control
 
-Features include:
+| Capability | Authenticated School Admin | Guest Demo Visitor |
+|---|:---:|:---:|
+| Sign in with Supabase Auth | Yes | No login required |
+| Read/write live school PostgreSQL data | Yes (scoped by `school_admins`) | No (`sessionStorage` only) |
+| Manage teachers, subjects & grades/classes | Yes | Yes (fictional data) |
+| Manage 40-period timetables & split periods | Yes | Yes (fictional data) |
+| Deactivate teachers & set override substitutes | Yes (transactional RPC) | Yes (session-local) |
+| Record full/partial absences & unavailability | Yes | Yes (session-local) |
+| Run Unplanned Absences & Relief cascade | Yes | Yes (session-local) |
+| Assign & replace relief teachers | Yes | Yes (session-local) |
+| Export Daily Relief PDF & print reports | Yes | Yes |
+| Execute academic-year rollover | Yes | Yes (session-local) |
 
-- Cloud-hosted PostgreSQL database.
-- Authentication through Supabase Auth.
-- Database operations using PostgreSQL functions and Supabase RPC.
-- Centralized application data.
-- Browser-based access to the application.
-- Cloud deployment through Cloudflare Pages.
-
-The application does not require administrators to install a desktop application on their computers.
-
----
-
-## 👥 User Roles
-
-ReliefMS is designed around school administration workflows.
-
-| Capability | School Administrator |
-|---|:---:|
-| Access the application | Yes |
-| Manage teacher profiles | Yes |
-| Manage teacher subjects | Yes |
-| Create and manage timetables | Yes |
-| View free periods | Yes |
-| Record teacher absences | Yes |
-| View affected lessons | Yes |
-| Generate relief suggestions | Yes |
-| Assign relief teachers | Yes |
-| Review relief assignments | Yes |
-| View dashboard statistics | Yes |
-| Generate printable summaries | Yes |
-| Review historical records | Yes |
-| Manage academic years | Yes |
-| Prepare new-year timetables | Yes |
-
-Access to administrative operations should be controlled through the application's authentication and database authorization mechanisms.
+In the live application, authorization is enforced at the database layer using Supabase Auth (`auth.uid()`), `school_admins` membership checks, Row Level Security (RLS) policies, and `SECURITY DEFINER` RPC validations—not merely in client UI code.
 
 ---
+
+<a id="technology-stack"></a>
 
 ## 🛠️ Technology Stack
 
-| Layer | Technology | Purpose |
+| Layer | Technology | Version / Role |
 |---|---|---|
-| Frontend | React | Component-based user interface |
-| Programming Language | TypeScript | Type-safe application development |
-| Build Tool | Vite | Development server and production builds |
-| Styling | Tailwind CSS | Responsive and consistent UI styling |
-| Database | Supabase PostgreSQL | Persistent application data |
-| Authentication | Supabase Auth | User authentication |
-| Database Operations | PostgreSQL Functions / Supabase RPC | Database operations and business logic |
-| Cloud Backend | Supabase | Authentication and database services |
-| Hosting | Cloudflare Pages | Frontend deployment |
-| Guest Demo Hosting | GitHub Pages | Public demonstration |
-| Version Control | Git | Source code version management |
-| Repository Hosting | GitHub | Source code, collaboration, and project tracking |
+| Frontend Framework | **React** | `^19.3.1` — Component UI, hooks, `React.lazy` & `Suspense` |
+| Type System | **TypeScript** | `~6.0.3` — Strict static typing across pages, services & engine |
+| Build Tooling | **Vite** | `^8.3.4` — Multi-entry bundler (`index.html` + `demo.html`) |
+| Styling | **Tailwind CSS** | `^4.3.3` (`@tailwindcss/vite`) — Dark-slate & cyan responsive UI |
+| PDF Export | **jsPDF** | `^4.2.1` — Dynamically imported A4 landscape daily PDF export |
+| Linter | **Oxlint** | `^1.88.0` — Fast static analysis across `frontend/src` |
+| Backend & Auth | **Supabase** | `@supabase/supabase-js ^2.109.0` — Auth, PostgreSQL, RLS, RPCs |
+| SQL & Legacy/Test Backend | **PostgreSQL & Python** | `backend/cloud_setup.sql` + pytest test suite (`Flask`/`psycopg`) |
+| Full App Hosting | **Cloudflare Pages** | Production hosting (`_redirects` for `/`, `/demo`, `/demo/`) |
+| Demo Hosting & CI/CD | **GitHub Pages + GitHub Actions** | Automated standalone demo builds via `deploy-demo-pages.yml` |
 
 ---
 
-## 🏗️ System Architecture
+<a id="system-architecture"></a>
 
-ReliefMS follows a frontend-and-cloud-backend architecture.
+## 🏗️ System Architecture & Data Flow
 
-The frontend provides the administrative interface, while Supabase handles authentication and database operations.
-
-### Architecture Overview
+ReliefMS V2 decouples UI pages cleanly into shared context, service APIs, pure scheduling utilities, and separate production vs. demo entrypoints:
 
 ```text
-                    School Administrator
-                            |
-                            v
-                    Web Browser
-                            |
-                            v
-                  React + TypeScript
-                            |
-                  Tailwind CSS Interface
-                            |
-                            v
-                     Supabase Client
-                            |
-              +-------------+-------------+
-              |                           |
-              v                           v
-        Supabase Auth              Supabase RPC
-              |                           |
-              |                           v
-              |                 PostgreSQL Functions
-              |                           |
-              +-------------+-------------+
-                            |
-                            v
-                   Supabase PostgreSQL
-                            |
-          +-----------------+-----------------+
-          |                 |                 |
-          v                 v                 v
-      Teachers          Timetables         Absences
-          |                 |                 |
-          +-----------------+-----------------+
-                            |
-                            v
-                   Relief Assignments
-                            |
-                            v
-                    Reports & Statistics
+                        Browser Client
+                               |
+          +--------------------+--------------------+
+          |                                         |
+          v                                         v
+  Production Entry (index.html)             Demo Entry (demo.html)
+      src/main.tsx -> App.tsx               src/demo/main.tsx -> DemoApp.tsx
+          |                                         |
+          v                                         v
+   Supabase Auth Gate                       Automatic sessionStorage Reset
+   & SchoolDataContext                      (resetDemoSession on reload)
+          |                                         |
+          v                                         v
+   Lazy-Loaded Pages (7 Views)              Integrated 7-Tab Demo UI
+   Dashboard | Teachers | Timetables        DemoDeactivationModal + Same
+   Absences  | Relief   | Unplanned         PDF / Print Report Utilities
+   FullSummary                                      |
+          |                                         v
+          v                                 demoStorage.ts + demoHelpers.ts
+  services/api.ts + reliefEngine.ts                 |
+          |                                         v
+          v                                 Browser sessionStorage
+  Supabase Client (@supabase/supabase-js)   ("reliefms_demo_session_v1")
+          |
+   +------+------+
+   |             |
+   v             v
+Supabase      PostgreSQL + RLS + Transactional RPCs
+ Auth         (schools, school_admins, teachers, timetables,
+               absences, teacher_unavailability,
+               teacher_deactivations, teacher_deactivation_overrides,
+               relief_assignments, academic_year_state)
 ```
 
-### Architecture Components
+### Key Architectural Patterns
 
-#### Frontend
-
-The frontend is built using React and TypeScript.
-
-It provides the application interface for:
-
-- Teacher management.
-- Timetable management.
-- Absence recording.
-- Relief suggestion generation.
-- Relief assignment management.
-- Dashboard statistics.
-- Reports.
-- Academic-year management.
-
-#### Authentication
-
-Supabase Auth provides the authentication infrastructure for accessing the application.
-
-Authenticated access is required for the administrative application.
-
-#### Database and Backend Operations
-
-Supabase PostgreSQL stores the application's persistent data.
-
-Database operations and supported application workflows use PostgreSQL functions and Supabase RPC.
-
-This allows database operations and business logic to be handled through the backend instead of relying solely on frontend calculations.
-
-#### Hosting
-
-The full application frontend is deployed through Cloudflare Pages.
-
-The separate guest demonstration is hosted through GitHub Pages.
+- **Shared Context (`SchoolDataContext.tsx`):** Centralizes core school state (`schoolName`, `teachers`, `timetables`, `unavailabilities`, `deactivations`, `lifetimeCounts`, `grades`) so switching between pages does not re-fetch static/semi-static data unnecessarily, while exposing `refreshCoreData(force)` for mutation sync.
+- **Pure Deterministic Engine (`utils/reliefEngine.ts`):** Isolates date validation, weekday mapping, deactivation range matching, period unavailability checks, conflict detection, and fairness ranking into pure TypeScript functions reusable across both pages and verification checks.
+- **Conditional Dual-Entry Vite Config (`frontend/vite.config.ts`):** Supports building both `index.html` + `demo.html` together for Cloudflare Pages (`VITE_DEMO_ONLY` unset) or building **only** `demo.html` with a custom `VITE_BASE_PATH` for GitHub Pages (`VITE_DEMO_ONLY=true`).
 
 ---
 
-## ⚙️ System Workflow
+<a id="system-workflows"></a>
+
+## ⚙️ System Workflows
+
+### 1. Daily Relief & Conflict Resolution Flow
 
 ```text
-                  School Administrator
-                           |
-                           v
-                     ReliefMS
-                           |
-          +----------------+----------------+
-          |                |                |
-          v                v                v
-   Teacher Management  Timetable       Dashboard
-                      Management
-                           |
-                           v
-                   Teaching / Free Periods
-                           |
-                           v
-                    Record Absences
-                           |
-                           v
-                  Identify Affected Lessons
-                           |
-                           v
-                  Find Available Teachers
-                           |
-                           v
-                 Generate Relief Suggestions
-                           |
-                           v
-               Review and Confirm Assignments
-                           |
-                           v
-                  Relief Assignment Records
-                           |
-             +-------------+-------------+
-             |                           |
-             v                           v
-        Statistics                   Reports
-             |
-             v
-      Historical Records
-
-                           |
-                           v
-                  Supabase PostgreSQL
+Administrator Selects Date -> Loads Absences, Timetables, Unavailability & Deactivations
+                                        |
+                                        v
+                        Identifies Affected Lessons for Date
+                     (Respecting Split Periods & Partial Periods)
+                                        |
+                                        v
+                      Runs getReliefSuggestions() per Slot
+             (Excludes Busy, Absent, Unavailable, Deactivated, Override)
+             (Sorts by Daily Load -> Lifetime Load -> Subject Match)
+                                        |
+                                        v
+                Checks Existing Assignments with isReliefConflict()
+               (Flags Conflicts & Enables One-Click Replacement)
+                                        |
+                                        v
+            Saves Assignment -> Updates Counts -> Exports Daily Relief PDF
 ```
 
-### How the System Works
+### 2. Unplanned Absence Cascade Flow
 
-1. The administrator signs in to ReliefMS.
-2. Teacher information is maintained in the teacher management module.
-3. Weekly timetables are created and maintained.
-4. Teaching periods and free periods are recorded.
-5. When a teacher is absent, the administrator records the absence.
-6. The system identifies the lessons affected by the absence.
-7. Available teachers are identified for the affected periods.
-8. Suitable relief suggestions are generated.
-9. The administrator reviews the suggestions.
-10. Relief assignments are confirmed and recorded.
-11. The system updates relevant relief information and assignment counts.
-12. Administrators can review statistics, historical information, and printable summaries.
+```text
+Select Teacher + Date + Periods (P1–P8)
+        |
+        +---> Finds Scheduled Lessons Needing Relief
+        +---> Finds Existing Relief Duties Where Teacher Was Substitute
+        |
+        v
+Select Substitutes (With Real-Time Preview Reservation to Prevent Double-Booking)
+        |
+        v
+Confirm & Save -> Refreshes Live State -> Re-Validates -> Saves Absence + Assignments + Replacements
+```
+
+### 3. Custom-Period Teacher Deactivation Flow
+
+```text
+Teachers Page -> Click Deactivate -> Choose Type (Date Range / Month / Annual)
+        |
+        v
+Lists Teacher's Weekly Lessons Falling Within Window
+        |
+        v
+Select Substitute Overrides per Slot (Validated Across Full Date Range)
+        |
+        v
+Executes deactivate_teacher_with_overrides() RPC -> Permanent Timetable Preserved
+```
 
 ---
+
+<a id="repository-structure"></a>
 
 ## 📁 Repository Structure
-
-The repository is organized into frontend, backend-related resources, database configuration, and deployment workflows.
 
 ```text
 Teacher-Relief-Management-System/
 │
 ├── .github/
 │   └── workflows/
-│       └── GitHub Actions workflows
+│       └── deploy-demo-pages.yml            # CI/CD workflow deploying demo.html to GitHub Pages
 │
 ├── backend/
-│   └── Backend-related resources
+│   ├── app.py                               # Legacy Flask backend server
+│   ├── auth.py                              # Legacy authentication module
+│   ├── auth_middleware.py                   # Request authentication middleware
+│   ├── cloud_operations.py                  # Cloud DB operational helpers
+│   ├── cloud_setup.sql                      # V2 PostgreSQL schema, RLS policies & RPCs
+│   ├── database.py                          # SQLite/database abstraction
+│   ├── postgres_database.py                 # PostgreSQL connection utilities
+│   ├── school_access.py                     # School-level access verification
+│   ├── requirements.txt                     # Python dependencies (Flask, psycopg, PyJWT, etc.)
+│   ├── test_auth_middleware.py              # Auth middleware unit tests
+│   ├── test_cloud_api.py                    # Cloud API tests
+│   ├── test_cloud_teachers.py               # Cloud teacher endpoint tests
+│   ├── test_postgres.py                     # PostgreSQL connectivity tests
+│   ├── test_real_auth.py                    # Auth integration tests
+│   ├── test_school_access.py                # School access boundary tests
+│   ├── test_school_teachers.py              # School-scoped teacher tests
+│   └── test_teacher_isolation.py            # Multi-school teacher isolation tests
 │
 ├── frontend/
-│   └── React + TypeScript application
-│       ├── src/
-│       ├── public/
-│       ├── package.json
-│       ├── vite.config.ts
-│       └── ...
+│   ├── public/
+│   │   ├── _redirects                       # Cloudflare Pages routes (/demo -> /demo.html, /* -> /index.html)
+│   │   ├── og-image.png                     # Social sharing OpenGraph image
+│   │   ├── reliefms.svg                     # App favicon & brand icon
+│   │   └── robots.txt                       # Public crawler directives
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── AcademicYearManager.tsx      # Academic-year overview & RESET confirmation rollover
+│   │   │   ├── GradeClassManager.tsx        # Grade and class section CRUD UI
+│   │   │   └── TeacherDeactivationModal.tsx # Date-range/month/annual deactivation & override selector
+│   │   ├── context/
+│   │   │   └── SchoolDataContext.tsx        # Global shared school data provider & cache refresh
+│   │   ├── demo/
+│   │   │   ├── DemoApp.tsx                  # Complete 7-page interactive demo UI
+│   │   │   ├── DemoDeactivationModal.tsx    # Demo modal for temporary deactivation & overrides
+│   │   │   ├── demoHelpers.ts               # Pure relief matching & conflict checks for demo state
+│   │   │   ├── demoSeed.ts                  # Fictional Oakridge Valley High School dataset
+│   │   │   ├── demoStorage.ts               # sessionStorage read/write/reset & CRUD operations
+│   │   │   └── main.tsx                     # Demo React entrypoint with automatic reload reset
+│   │   ├── lib/
+│   │   │   └── supabase.ts                  # Supabase JS client initialization
+│   │   ├── pages/
+│   │   │   ├── Absences.tsx                 # Planned full/partial absences & period unavailability
+│   │   │   ├── Dashboard.tsx                # Live daily summary cards, conflicts & PDF download
+│   │   │   ├── FullSummary.tsx              # 5-tab school database viewer + Monthly/Annual print reports
+│   │   │   ├── Login.tsx                    # Supabase Auth sign-in screen
+│   │   │   ├── ReliefAssignments.tsx        # Relief matching, conflict detection, replacement & PDF
+│   │   │   ├── Teachers.tsx                 # Teacher CRUD, subject assignment & deactivation triggers
+│   │   │   ├── Timetables.tsx               # 40-period wizard, schedule editor & split-period display
+│   │   │   └── UnplannedReliefs.tsx         # Urgent absence recording + relief duty replacement flow
+│   │   ├── services/
+│   │   │   ├── api.ts                       # Supabase queries, mutations, and RPC wrappers
+│   │   │   └── timetableEditing.ts          # Timetable validation & edit helpers
+│   │   ├── types/
+│   │   │   └── index.ts                     # TypeScript interfaces (Teacher, TimetableEntry, Absence, etc.)
+│   │   ├── utils/
+│   │   │   ├── dailyReliefPdf.ts            # jsPDF A4 landscape daily relief report generator
+│   │   │   ├── printTeacherReport.ts        # Print window HTML generator for Monthly/Annual reports
+│   │   │   └── reliefEngine.ts              # Core relief suggestion, override & conflict engine
+│   │   ├── App.tsx                          # Authenticated layout shell, navigation & lazy routes
+│   │   ├── index.css                        # Tailwind CSS v4 import & base styles
+│   │   └── main.tsx                         # Main app React entrypoint
+│   ├── demo.html                            # Interactive guest demo HTML entrypoint
+│   ├── index.html                           # Production app HTML entrypoint
+│   ├── .oxlintrc.json                       # Oxlint configuration
+│   ├── package.json                         # NPM scripts & dependencies
+│   ├── package-lock.json
+│   ├── README.md                            # Frontend Vite notes
+│   ├── tsconfig.json
+│   ├── tsconfig.app.json
+│   ├── tsconfig.node.json
+│   └── vite.config.ts                       # Multi-entry Vite configuration with VITE_DEMO_ONLY support
 │
 ├── supabase/
-│   └── Database configuration and SQL resources
+│   ├── .gitignore
+│   └── config.toml                          # Supabase CLI local configuration
 │
 ├── .gitignore
-│
 └── README.md
 ```
 
-### 📂 Main Directories
-
-| Directory | Description |
-|---|---|
-| `.github/workflows/` | GitHub Actions workflow configuration |
-| `backend/` | Backend-related project resources |
-| `frontend/` | React, TypeScript, Vite, and Tailwind frontend application |
-| `supabase/` | Supabase database configuration and SQL resources |
-
-The frontend is the main user-facing application, while Supabase is responsible for the authentication and cloud database components.
-
 ---
+
+<a id="requirements"></a>
 
 ## 📋 Requirements
 
-Before installing ReliefMS locally, ensure that you have the following:
-
-- Node.js (a version compatible with the project's Vite configuration).
-- npm.
-- Git.
-- A GitHub account for repository access.
-- A Supabase account.
-- A Supabase project.
-- A modern web browser.
-- Internet connectivity.
-
-Basic familiarity with React, TypeScript, npm, environment variables, and Supabase is helpful.
+- **Node.js `20+` or `22+`** and **npm**
+- **Git**
+- A **Supabase account and project** *(only needed for the full authenticated cloud application; not needed to run or deploy the standalone `sessionStorage` demo)*
+- A modern desktop or mobile web browser
+- *(Optional)* **Python `3.11+`** for running backend verification scripts inside `backend/`
 
 ---
 
-## 🚀 Installation and Configuration
+<a id="installation-and-configuration"></a>
 
-### 🔹 Step 1 — Clone the repository
+## 🚀 Installation, Setup & Deployment Guide
 
-Clone the repository using Git:
+### 🔹 Step 1 — Clone the repository and install dependencies
 
 ```bash
 git clone https://github.com/Jegathayini/Teacher-Relief-Management-System.git
-```
-
-Navigate into the project:
-
-```bash
-cd Teacher-Relief-Management-System
-```
-
----
-
-### 🔹 Step 2 — Navigate to the frontend
-
-```bash
-cd frontend
-```
-
-The frontend contains the React application and its development configuration.
-
----
-
-### 🔹 Step 3 — Install dependencies
-
-Install the required npm packages:
-
-```bash
+cd Teacher-Relief-Management-System/frontend
 npm install
 ```
 
-This installs the dependencies defined in the frontend package configuration.
-
 ---
 
-### 🔹 Step 4 — Create a Supabase project
+### 🔹 Step 2 — Option A: Run the Interactive Demo Locally (Zero Backend Needed)
 
-1. Visit [Supabase](https://supabase.com/).
-2. Sign in to your Supabase account.
-3. Create a new project.
-4. Configure the project name, database password, and region.
-5. Wait for the project to finish initializing.
-6. Open the project's dashboard.
-
-The Supabase project will provide the database and authentication services required by ReliefMS.
-
----
-
-### 🔹 Step 5 — Configure environment variables
-
-Create a `.env` file inside the `frontend` directory.
-
-```env
-VITE_SUPABASE_URL=your_supabase_project_url
-VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
-```
-
-Replace the placeholder values with the corresponding values from your Supabase project.
-
-You can find the required project information through the Supabase dashboard under the project API settings.
-
-| Environment Variable | Description |
-|---|---|
-| `VITE_SUPABASE_URL` | URL of the Supabase project |
-| `VITE_SUPABASE_ANON_KEY` | Public anon/publishable client key used by the frontend |
-
-> **Security notice:** Never commit your `.env` file or private Supabase secrets to GitHub. The frontend environment variables are used by the client application. Database security must be enforced through appropriate database permissions, Row Level Security (RLS), and authorized backend operations.
-
----
-
-### 🔹 Step 6 — Configure the Supabase database
-
-The project contains Supabase-related database resources in the `supabase/` directory.
-
-1. Open the `supabase/` folder in the repository.
-2. Review the SQL files and database configuration.
-3. Create or prepare your Supabase project.
-4. Apply the required database SQL in the correct order.
-5. Verify that the required database objects and functions have been created.
-6. Confirm that the frontend is configured to connect to the correct Supabase project.
-
-Database initialization is essential because ReliefMS relies on its database structure and functions for its application workflows.
-
-> **Important:** Database functions, tables, constraints, and policies must remain compatible with the frontend. Do not apply only selected database changes from different versions without checking their dependencies.
-
----
-
-### 🔹 Step 7 — Run the application locally
-
-Start the Vite development server:
+Start the Vite dev server:
 
 ```bash
 npm run dev
 ```
 
-The terminal will display the local development URL.
+Open **`http://localhost:5173/demo.html`** in your browser to interact with the full `sessionStorage` demo immediately.
 
-Open that URL in your web browser.
-
-The application should load using the configured Supabase project.
-
----
-
-### 🔹 Step 8 — Build the application
-
-To generate a production build:
+To test the standalone GitHub Pages demo build locally:
 
 ```bash
-npm run build
-```
-
-This checks and builds the frontend according to the project's build configuration.
-
----
-
-### 🔹 Step 9 — Preview the production build
-
-To preview the production build locally:
-
-```bash
+VITE_DEMO_ONLY=true VITE_BASE_PATH=/Teacher-Relief-Management-System/ npm run build
 npm run preview
 ```
 
-Use the preview environment to check the built application before deployment.
+---
+
+### 🔹 Step 3 — Option B: Configure Supabase for the Full Application
+
+1. Create a new project in [Supabase](https://supabase.com/).
+2. Ensure your base school schema (`schools`, `school_admins`, `teachers`, `grades`, `classes`, `timetables`, `absences`, `relief_assignments`, `academic_year_state`, and school relief count views/functions) is created in PostgreSQL.
+3. Open the **Supabase SQL Editor** and execute **`backend/cloud_setup.sql`**. This idempotent script configures:
+   - Default `academic_year_state` rows for existing schools.
+   - `public.teacher_unavailability` with period/scope constraints and admin RLS policies.
+   - `public.teacher_deactivations` and `public.teacher_deactivation_overrides` with date/teacher constraints and admin RLS policies.
+   - `public.deactivate_teacher_with_overrides(...)` and `public.reactivate_teacher_with_restore(...)` transactional RPCs.
+4. Create an administrator user in **Supabase Auth** and link their `user_id` to your school in `public.school_admins`.
 
 ---
 
-## 🗄️ Database Configuration
+### 🔹 Step 4 — Configure Frontend Environment Variables
 
-ReliefMS uses Supabase PostgreSQL as its cloud database.
+Create `frontend/.env` (never commit this file):
 
-The database supports the information required for teacher management, timetable scheduling, absence tracking, relief assignment management, and reporting.
+```env
+VITE_SUPABASE_URL=https://your-project-ref.supabase.co
+VITE_SUPABASE_ANON_KEY=your_supabase_publishable_or_anon_key
+```
 
-### 📚 Main Data Areas
-
-| Data Area | Purpose |
+| Variable | Description |
 |---|---|
-| Teacher information | Store and manage teacher profiles |
-| Teacher subjects | Maintain teacher subject information |
-| Timetables | Store weekly teaching and free-period schedules |
-| Absences | Record teacher absence information |
-| Affected lessons | Identify lessons requiring relief |
-| Relief assignments | Store confirmed temporary replacement assignments |
-| Academic years | Maintain academic-year information |
-| Historical records | Preserve relevant past information for review |
-
-The actual database schema, table names, constraints, and functions are defined by the project's Supabase SQL resources.
-
-### 🧑‍🏫 Teacher Data
-
-Teacher records provide the information required for timetable creation and relief planning.
-
-Teacher information should be kept accurate and up to date.
-
-### 📅 Timetable Data
-
-Timetable records contain teaching-period and free-period information.
-
-The timetable is used to determine whether a teacher is potentially available for a relief assignment.
-
-### 📝 Absence Data
-
-Absence records identify teachers who are unavailable for their regular teaching duties.
-
-The system uses these records together with timetable information to identify lessons affected by absences.
-
-### 🔄 Relief Assignment Data
-
-Relief assignment records maintain information about replacement teaching arrangements.
-
-These records support:
-
-- Assignment confirmation.
-- Daily relief monitoring.
-- Workload tracking.
-- Historical review.
-- Dashboard statistics.
-- Printable reports.
-
-### 🗓️ Academic-Year Data
-
-Academic-year information supports timetable transitions and preparation for new academic years.
-
-The rollover functionality should be validated using a test environment before performing actual academic-year transitions.
+| `VITE_SUPABASE_URL` | Your Supabase Project URL (Settings -> API) |
+| `VITE_SUPABASE_ANON_KEY` | Public anon/publishable client key for the Supabase frontend client |
 
 ---
 
-## 🧑‍💼 Application Usage
+### 🔹 Step 5 — Lint, Type-Check, Build, and Preview
 
-### 🏫 Administrator Dashboard
+From inside `frontend/`:
 
-The dashboard provides a centralized view of school relief information.
+```bash
+# Run Oxlint checks
+npm run lint
 
-Administrators can review relevant statistics and navigate to different management modules.
+# TypeScript check + production build (builds index.html and demo.html into dist/)
+npm run build
 
-Typical information includes:
-
-- Teacher information.
-- Absence information.
-- Relief assignment status.
-- Completed assignments.
-- Pending assignments.
-- Relief workload statistics.
-- Historical relief information.
-
-### 👩‍🏫 Teacher Management
-
-Administrators can maintain teacher information.
-
-Typical operations include:
-
-1. Open the teacher management section.
-2. Review existing teacher profiles.
-3. Add new teacher information when required.
-4. Assign or update subjects.
-5. Maintain teacher status.
-6. Ensure the information is correct before preparing timetables.
-
-### 📅 Timetable Management
-
-The timetable management module allows administrators to organize weekly teaching schedules.
-
-The timetable supports:
-
-- Five school days.
-- Eight periods per day.
-- Teaching periods.
-- Free periods.
-- Guided timetable entry.
-- Timetable updates.
-- Conflict checking.
-
-The guided timetable wizard supports completing the 40-period weekly schedule.
-
-Administrators should verify the timetable carefully before relying on it for relief suggestions.
-
-### 📝 Absence Management
-
-When a teacher is absent:
-
-1. Open the absence management section.
-2. Select the appropriate date.
-3. Select the absent teacher.
-4. Record the absence.
-5. Review the affected lessons.
-6. Proceed to relief assignment planning.
-
-### 🤖 Relief Suggestions
-
-After affected lessons are identified, ReliefMS helps administrators identify suitable teachers.
-
-Suggestions are based on relevant availability and assignment considerations.
-
-Administrators should review the proposed options before confirming assignments.
-
-### 📄 Reports
-
-Administrators can review relief records and generate printable summaries.
-
-Reports can be used to support administrative record keeping and review of relief arrangements.
-
----
-
-## 🔄 Typical Workflows
-
-### 👩‍🏫 A. Teacher Management Workflow
-
-```text
-Open Teacher Management
-          |
-          v
-View Existing Teachers
-          |
-          v
-Add / Update Teacher Information
-          |
-          v
-Assign Subjects
-          |
-          v
-Maintain Teacher Status
-          |
-          v
-Save Teacher Information
+# Preview production output locally
+npm run preview
 ```
 
 ---
 
-### 📅 B. Timetable Management Workflow
+### 🔹 Step 6 — Production & Demo Deployment
 
-```text
-Open Timetable Management
-          |
-          v
-Select Teacher
-          |
-          v
-Prepare Weekly Timetable
-          |
-          v
-Enter Teaching Periods
-          |
-          v
-Record Free Periods
-          |
-          v
-Complete 40-Period Wizard
-          |
-          v
-Validate Schedule
-          |
-          v
-Save Timetable
-```
+#### 1. Full App on Cloudflare Pages
+- **Root directory:** `frontend`
+- **Build command:** `npm run build`
+- **Build output directory:** `dist`
+- **Environment variables:** Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in Cloudflare Pages project settings.
+- `frontend/public/_redirects` automatically handles `/demo` -> `/demo.html` and SPA fallback routing.
+
+#### 2. Standalone Demo on GitHub Pages
+- Already automated via `.github/workflows/deploy-demo-pages.yml` on every push to `main`:
+  - Runs `npm ci` inside `frontend/`.
+  - Builds with `VITE_DEMO_ONLY=true` and `VITE_BASE_PATH=/${{ github.event.repository.name }}/`.
+  - Copies `demo.html` to `index.html`, `demo/index.html`, and `404.html`, adds `.nojekyll`, and deploys to GitHub Pages.
+- In GitHub repository **Settings -> Pages**, set **Source** to **GitHub Actions**.
 
 ---
 
-### 📝 C. Teacher Absence Workflow
+<a id="database-configuration"></a>
 
-```text
-Open Absence Management
-          |
-          v
-Select Date
-          |
-          v
-Select Absent Teacher
-          |
-          v
-Record Absence
-          |
-          v
-Identify Affected Lessons
-          |
-          v
-Review Relief Requirements
-```
+## 🗄️ Database Schema & RPC Reference
 
----
+All school operational records are partitioned by `school_id` and guarded by RLS policies verifying membership in `public.school_admins`.
 
-### 🤖 D. Relief Assignment Workflow
+### 📚 Key Tables & Constraints
 
-```text
-Record Teacher Absence
-          |
-          v
-Identify Affected Lessons
-          |
-          v
-Find Available Teachers
-          |
-          v
-Generate Relief Suggestions
-          |
-          v
-Review Available Options
-          |
-          v
-Select Suitable Relief Teacher
-          |
-          v
-Confirm Relief Assignment
-          |
-          v
-Update Relief Records
-```
-
----
-
-### 📊 E. Reporting Workflow
-
-```text
-Open Dashboard / Reports
-          |
-          v
-Review Relief Information
-          |
-          v
-Check Assignment Status
-          |
-          v
-Review Historical Records
-          |
-          v
-Generate Printable Summary
-          |
-          v
-Print / Save for Administration
-```
-
----
-
-### 🗓️ F. Academic-Year Transition Workflow
-
-```text
-Review Current Academic Year
-          |
-          v
-Prepare Academic-Year Transition
-          |
-          v
-Archive Applicable Timetable Records
-          |
-          v
-Preserve Historical Information
-          |
-          v
-Prepare New Timetables
-          |
-          v
-Validate New Academic-Year Configuration
-```
-
-> The academic-year rollover process is implemented but requires final validation before production use.
-
----
-
-## 🔐 Security and Privacy
-
-ReliefMS uses Supabase Auth for application authentication and Supabase PostgreSQL for persistent data storage.
-
-School administration systems may contain sensitive information, including teacher details, schedules, absences, and operational records.
-
-Appropriate security measures should be implemented before using the application with actual school information.
-
-### 🛡️ Security Considerations
-
-- Protect administrator accounts.
-- Use strong, unique passwords.
-- Restrict access to authorized users.
-- Review database permissions.
-- Configure Row Level Security (RLS) appropriately.
-- Protect private credentials and secrets.
-- Keep the Supabase project under trusted ownership.
-- Review authentication and authorization rules.
-- Avoid exposing private database credentials in frontend code.
-- Keep environment files out of version control.
-- Review access permissions when administrators change.
-- Maintain backups of important school data.
-- Avoid storing confidential records in the public guest demo.
-
-### 🔑 Environment Variables
-
-Never commit private environment files.
-
-The following files should remain local and excluded from version control:
-
-```text
-.env
-.env.local
-.env.*.local
-```
-
-Do not expose:
-
-- Supabase service-role keys.
-- Database passwords.
-- Private access tokens.
-- Administrative credentials.
-- Sensitive school data.
-
-The Supabase anon/publishable client key is intended for frontend use, but it does not replace database access controls.
-
-### 🌐 Public Demo Safety
-
-The guest demo is intended for exploration.
-
-Do not enter:
-
-- Real teacher information.
-- Real school timetable data.
-- Private absence information.
-- Administrator credentials.
-- Confidential school records.
-
-Use fictional information when evaluating the demo.
-
-### ⚠️ Production Deployment
-
-Before deploying ReliefMS for a real school:
-
-1. Review authentication configuration.
-2. Verify database access policies.
-3. Confirm appropriate Row Level Security policies.
-4. Review all database functions and RPC permissions.
-5. Confirm that unauthorized users cannot access protected data.
-6. Verify administrator access.
-7. Test database operations with different access permissions.
-8. Configure backups and recovery procedures.
-9. Review the hosting and domain configuration.
-10. Obtain appropriate school approval before entering actual school records.
-
-A functional application does not automatically imply that it has passed an independent security audit.
-
----
-
-## 🧪 Testing
-
-ReliefMS should be tested using fictional school data before real deployment.
-
-### 📋 Suggested Testing Checklist
-
-| Area | Test |
+| Table | Purpose & Key Validations |
 |---|---|
-| Authentication | Valid login |
-| Authentication | Invalid login |
-| Access control | Unauthorized access attempts |
-| Teacher management | Add a teacher |
-| Teacher management | Update teacher information |
-| Teacher management | Update subject information |
-| Teacher status | Active and inactive status |
-| Timetable | Create a timetable |
-| Timetable | Complete the guided 40-period workflow |
-| Timetable | Edit an existing entry |
-| Timetable | Delete an entry |
-| Timetable | Detect timetable conflicts |
-| Availability | Identify teaching periods |
-| Availability | Identify free periods |
-| Absence management | Record a teacher absence |
-| Absence management | View absence records |
-| Absence management | Identify affected lessons |
-| Relief suggestions | Identify available teachers |
-| Relief suggestions | Review suggested replacements |
-| Relief assignment | Confirm an assignment |
-| Relief assignment | Prevent conflicting assignments |
-| Workload | Review relief distribution |
-| Dashboard | Check statistics |
-| Reports | Generate printable summaries |
-| Historical data | Review previous relief records |
-| Academic year | Prepare a new academic year |
-| Academic year | Validate rollover and timetable archival |
-| Data integrity | Verify records after database operations |
+| `schools` & `school_admins` | Identifies each school and maps `auth.uid()` administrator accounts |
+| `teachers` | Stores teacher name, taught `subjects`, and `active` flag |
+| `grades` & `classes` | Grade levels and class sections used in timetable slots |
+| `timetables` | 5-day (`Monday`–`Friday`) × 8-period (`1`–`8`) weekly lessons |
+| `teacher_unavailability` | Period blocks with `scope IN ('date', 'weekly')`, `periods <@ ARRAY[1..8]` |
+| `teacher_deactivations` | `period_type IN ('date_range', 'month', 'annual')`, `start_date <= end_date` |
+| `teacher_deactivation_overrides` | Per-lesson substitute mappings; enforces `absent_teacher_id <> substitute_teacher_id` |
+| `absences` | Teacher absences by date, optional reason, and specific `absent_periods` |
+| `relief_assignments` | Daily confirmed substitute assignments linked to `absent_teacher_id` and `relief_teacher_id` |
+| `academic_year_state` | Tracks current academic `year` and `start_date` per school |
 
-### 🧪 Testing Recommendations
+### 🔒 Transactional PostgreSQL RPCs (`backend/cloud_setup.sql`)
 
-- Use fictional teacher records.
-- Test timetable entries carefully.
-- Test multiple teachers absent on the same date.
-- Test overlapping affected periods.
-- Test teachers with no free periods.
-- Test teachers already assigned to relief.
-- Test multiple relief assignments on the same day.
-- Verify that conflicting assignments cannot be confirmed.
-- Review relief workload distribution.
-- Test reports against manually verified records.
-- Test academic-year transitions in a separate environment.
-- Check the application after database changes.
-
-Testing should include both successful operations and scenarios where the system should reject an invalid or conflicting operation.
+- **`deactivate_teacher_with_overrides(p_teacher_id, p_period_type, p_start_date, p_end_date, p_month_label, p_reason, p_overrides)`**:
+  - Verifies authenticated `school_admins` access for the teacher's `school_id`.
+  - Closes any stale active deactivation rows for the teacher.
+  - Inserts the new deactivation record and validates/inserts each slot override atomically.
+- **`reactivate_teacher_with_restore(...)`**:
+  - Marks the teacher active again and closes active overrides cleanly while keeping historical records intact.
 
 ---
+
+<a id="application-usage"></a>
+
+## 🧑‍💼 Application Usage Guide
+
+1. **Sign In (`Login.tsx`):** Authenticate with your Supabase administrator credentials (or launch `/demo` / the GitHub Pages demo to explore immediately).
+2. **Set Up Grades, Classes & Teachers (`Timetables.tsx` / `Teachers.tsx`):** Add grades/classes via `GradeClassManager`, register teachers with their taught subjects, and complete each teacher's 40-period weekly timetable using the guided wizard.
+3. **Record Unavailabilities (`Absences.tsx`):** Log any recurring weekly non-teaching duties or date-specific commitments under Period Unavailability.
+4. **Manage Extended Leave (`Teachers.tsx` -> Deactivate):** Use the Custom Deactivation modal to set a date range, month, or academic year leave period and assign override substitutes without touching permanent timetables.
+5. **Arrange Daily or Unplanned Relief (`Absences.tsx`, `ReliefAssignments.tsx`, `UnplannedReliefs.tsx`):**
+   - For planned absences, record the absence on **Absences** (full day or selected periods) and assign ranked substitutes on **Relief Assignments**.
+   - For sudden absences, use **Unplanned Absences & Relief** to record the absence, cover scheduled classes, and replace existing relief duties from one screen.
+6. **Export & Print (`Dashboard.tsx`, `ReliefAssignments.tsx`, `FullSummary.tsx`):**
+   - Download the **Daily Relief PDF** for staff distribution.
+   - Review searchable historical tabs and print **Monthly** or **Annual** teacher workload summaries.
+7. **Academic-Year Transition (`AcademicYearManager.tsx`):** At the end of a school year, type `RESET <NewYear>` to advance the academic year while preserving teacher profiles and lifetime relief totals.
+
+---
+
+<a id="security-and-privacy"></a>
+
+## 🔐 Security & Privacy
+
+- **Client Environment Keys:** `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are client-side keys required to talk to Supabase; never rely on hiding UI controls alone—always enforce permissions in PostgreSQL RLS policies and RPC `auth.uid()` checks.
+- **No Secrets in Git:** Keep `.env`, `.env.local`, `.env.*.local`, service-role keys, and database credentials completely out of version control.
+- **Public Demo Isolation:** `demoStorage.ts` never reads from or writes to Supabase; it operates strictly in `sessionStorage` with fictional school data.
+- **Pre-Production Review:** Before entering real school records, review your Supabase RLS policies, administrator account ownership, backup schedules, and institutional privacy policies. A functional build is not a substitute for an independent security audit.
+
+---
+
+<a id="testing"></a>
+
+## 🧪 Testing & Verification
+
+### Automated Checks (Frontend)
+
+Run inside `frontend/`:
+
+```bash
+npm run lint     # Oxlint static check across src/
+npm run build    # TypeScript compilation (tsc -b) + Vite bundle
+```
+
+### Backend Verification (`backend/`)
+
+Python/pytest checks exist in `backend/` covering auth middleware, teacher isolation, school access, PostgreSQL queries, and cloud APIs (`test_auth_middleware.py`, `test_cloud_api.py`, `test_cloud_teachers.py`, `test_postgres.py`, `test_real_auth.py`, `test_school_access.py`, `test_school_teachers.py`, `test_teacher_isolation.py`).
+
+### Recommended Functional Verification Checklist
+
+| Area | What to Verify |
+|---|---|
+| **Auth** | Sign in with valid admin credentials, refresh persistence, sign out |
+| **Teachers & Deactivation** | Create/edit teacher; test `date_range`, `month`, and `annual` deactivation + overrides + reactivation |
+| **Timetables** | Complete 40-period wizard; add/edit lessons; verify split-period tagging and duplicate blocking |
+| **Absences & Unavailability** | Record partial-day (`P1–P4`, `P5–P8`, custom periods) absences and `date` / `weekly` unavailability |
+| **Relief Engine** | Confirm busy/absent/unavailable/deactivated/override teachers are filtered out and ranked by fairness |
+| **Unplanned Cascade** | Mark a teacher who holds an existing relief duty absent and confirm replacement flows cleanly |
+| **Conflict Detection** | Make an assigned relief teacher unavailable/absent and verify the red conflict alert + replacement UI |
+| **PDF & Reports** | Download Daily Relief PDF (`jsPDF`) and generate Monthly / Annual print summaries |
+| **Interactive Demo** | Mutate records in `demo.html`, export PDF, and confirm refreshing the tab resets `sessionStorage` |
+
+---
+
+<a id="troubleshooting"></a>
 
 ## 🔧 Troubleshooting
 
-| Problem | Possible Cause | Suggested Solution |
+| Symptom | Likely Cause | Resolution |
 |---|---|---|
-| Application does not load | Deployment or browser issue | Refresh the page and check the deployment |
-| Login fails | Authentication configuration or credentials | Verify the Supabase authentication configuration and account |
-| Database connection error | Incorrect environment variables | Check the Supabase URL and client key |
-| Data is not loading | Database configuration or permissions | Check database policies and backend operations |
-| Teacher information cannot be saved | Validation or database error | Review required fields and database error messages |
-| Timetable entry fails | Invalid or conflicting timetable information | Verify the schedule and timetable constraints |
-| Relief suggestions are empty | No suitable available teachers | Check the affected periods and teacher timetables |
-| Relief assignment cannot be confirmed | Conflict or validation issue | Review the suggested teacher and existing assignments |
-| Dashboard statistics appear incorrect | Incomplete or inconsistent records | Verify the underlying records and assignment status |
-| Reports do not display expected records | Data filtering or incomplete records | Review dates, assignment records, and report configuration |
-| Academic-year transition issues | Rollover configuration or validation | Test the transition with a backup and fictional data |
-| Latest changes are not visible | Cached files or deployment version | Rebuild and redeploy the frontend |
-
-### 🔍 Development Debugging
-
-When a problem occurs:
-
-1. Check the browser console.
-2. Review the displayed application error.
-3. Verify environment variable configuration.
-4. Check Supabase authentication.
-5. Review the affected database records.
-6. Check database function execution and permissions.
-7. Verify the deployed frontend version.
-8. Reproduce the issue using fictional data.
-
-Avoid sharing passwords, private database credentials, or sensitive school records when reporting errors.
+| Blank screen or auth error on production load | Missing/incorrect `VITE_SUPABASE_URL` or `VITE_SUPABASE_ANON_KEY` | Check `frontend/.env` locally or Cloudflare Pages environment variables and rebuild |
+| Deactivation or unavailability actions fail | V2 SQL migrations not applied | Run `backend/cloud_setup.sql` in the Supabase SQL Editor |
+| No relief suggestions returned for a period | All teachers busy, absent, unavailable, deactivated, or on override | Inspect timetables, active deactivations, and period unavailability records for that date/period |
+| Existing relief shows conflict alert | Assigned substitute was later marked absent, unavailable, or deactivated | Select a new eligible substitute in the conflict replacement dropdown on `ReliefAssignments` |
+| GitHub Pages demo returns 404 on assets | Wrong Vite `base` path | Build demo with `VITE_DEMO_ONLY=true` and `VITE_BASE_PATH=/<repo-name>/` (handled in `deploy-demo-pages.yml`) |
+| Demo edits disappear on reload | Expected `sessionStorage` auto-reset behavior | `demo/main.tsx` intentionally resets `reliefms_demo_session_v1` on page load/reload to keep each demo walkthrough clean |
 
 ---
+
+<a id="customization"></a>
 
 ## 🎨 Customization
 
-ReliefMS can be adapted to the requirements of different schools.
-
-Possible customization areas include:
-
-### 🏫 School Configuration
-
-- School name and branding.
-- School-specific administrative workflows.
-- School operating days.
-- Timetable structure.
-- Period configuration.
-- Teacher information requirements.
-
-### 📅 Timetable Configuration
-
-- School-day structure.
-- Period scheduling.
-- Teaching periods.
-- Free periods.
-- Timetable validation rules.
-- Timetable management workflow.
-
-### 👩‍🏫 Teacher Management
-
-- Teacher information fields.
-- Subject assignments.
-- Teacher status.
-- Teacher management interface.
-
-### 🤖 Relief Assignment
-
-- Relief suggestion criteria.
-- Availability rules.
-- Assignment validation.
-- Relief workload considerations.
-- Administrative confirmation workflow.
-
-### 📊 Reports
-
-- Dashboard statistics.
-- Report layout.
-- Printable summaries.
-- Historical reporting periods.
-- Relief workload summaries.
-
-### 🎨 User Interface
-
-- Colors and theme.
-- Layout.
-- Navigation.
-- Responsive design.
-- School branding.
-- Accessibility improvements.
-
-> When customizing the application, ensure that frontend changes remain compatible with the database schema, PostgreSQL functions, authentication configuration, and database authorization policies.
+- **School Days & Periods:** Customize weekdays or the 8-period grid across `reliefEngine.ts`, `Timetables.tsx`, `Absences.tsx`, `UnplannedReliefs.tsx`, and `backend/cloud_setup.sql` check constraints.
+- **Suggestion Weighting:** Adjust ranking rules (daily load vs. lifetime load vs. subject match) in `frontend/src/utils/reliefEngine.ts` and `frontend/src/demo/demoHelpers.ts`.
+- **PDF & Print Formatting:** Update typography, layout, headers, or columns in `frontend/src/utils/dailyReliefPdf.ts` and `frontend/src/utils/printTeacherReport.ts`.
+- **Demo Seed Content:** Customize the fictional school name, classes, teachers, and preloaded schedules in `frontend/src/demo/demoSeed.ts`.
 
 ---
 
-## 🗺️ Limitations and Roadmap
+<a id="limitations-and-roadmap"></a>
+
+## 🗺️ Limitations & Roadmap
 
 ### 🚧 Current Limitations
+- Designed around single-school administrative logins (`school_admins` per school).
+- Suggestion accuracy depends on keeping teacher timetables, period unavailabilities, and deactivation overrides accurate.
+- Academic-year rollover should always be verified against a backup before running on live school records.
+- No formal third-party penetration test or security audit is claimed.
 
-- Designed primarily for school-level administration.
-- Relief suggestions depend on accurate teacher timetables.
-- Incorrect timetable information may result in unsuitable availability suggestions.
-- Administrators must review relief suggestions before confirming assignments.
-- The application depends on Supabase configuration and database availability.
-- Cloud services may have usage limits depending on the selected plan.
-- Academic-year rollover functionality requires final validation before production use.
-- The system has not been represented as having undergone an independent security audit.
-
-### 💡 Possible Future Improvements
-
-- Additional relief suggestion optimization.
-- Improved workload-balancing algorithms.
-- Enhanced historical analytics.
-- Additional reporting options.
-- More detailed relief workload visualizations.
-- Automated timetable validation improvements.
-- Additional administrative notifications.
-- Improved accessibility.
-- Expanded multilingual support.
-- More comprehensive automated testing.
-- Enhanced academic-year transition validation.
-- Additional documentation and screenshots.
-- Further improvements to the guest demo.
-
-The roadmap may evolve based on school requirements, testing results, and feedback.
+### 💡 Planned Future Improvements
+- Automated browser end-to-end tests (Playwright / Vitest) covering `reliefEngine.ts` and full UI flows.
+- Multi-role access (e.g., read-only teacher portal alongside administrator controls).
+- CSV/Excel bulk import for initial teacher lists and 40-period timetables.
+- Visual workload analytics charts and optional staff notification digests.
 
 ---
 
-## 🤝 Contributing
+<a id="contributing"></a>
 
-Contributions, suggestions, bug reports, and improvements are welcome.
+## 🤝 Contributing & Feedback
 
-If you would like to contribute:
+Contributions, suggestions, and bug reports are always welcome!
 
-1. Fork the repository.
-2. Create a new branch for your change.
-3. Make your changes.
-4. Test the application.
-5. Commit your changes.
-6. Push your branch.
-7. Open a Pull Request describing your contribution.
+1. Fork the repository and create a branch (`git checkout -b feature/my-improvement`).
+2. Make your changes inside `frontend/` and verify `npm run lint && npm run build`.
+3. Test all affected screens (including the interactive demo) using **fictional data only**.
+4. Open a Pull Request or [GitHub Issue](https://github.com/Jegathayini/Teacher-Relief-Management-System/issues) with clear reproduction steps and non-sensitive screenshots.
 
-Please ensure that your changes do not introduce:
-
-- Authentication issues.
-- Timetable conflicts.
-- Relief assignment conflicts.
-- Database inconsistencies.
-- Security vulnerabilities.
-- Unnecessary exposure of school information.
-
-Contributions should be tested using fictional records wherever possible.
+> **Privacy reminder:** Never include real teacher names, school timetables, API keys, or login credentials in public issues or pull requests.
 
 ---
 
-## 💬 Feedback and Bug Reports
-
-I'm sharing ReliefMS so that others can explore the project, understand its implementation, and suggest improvements.
-
-If you find a bug or have an idea for a new feature, feedback is welcome!
-
-### 🐛 Reporting Bugs
-
-Please open a GitHub Issue and include:
-
-- A clear description of the problem.
-- The affected module.
-- Steps to reproduce the issue.
-- Expected behavior.
-- Actual behavior.
-- Relevant non-sensitive error messages.
-- Screenshots using fictional information, where helpful.
-
-### 💡 Suggesting Improvements
-
-Feature suggestions are welcome, particularly those that improve:
-
-- School administrative workflows.
-- Timetable management.
-- Teacher availability.
-- Relief assignment efficiency.
-- Fair workload distribution.
-- Reporting.
-- Accessibility.
-- User experience.
-
-Please do not attach real teacher information, private school timetables, passwords, authentication tokens, or confidential documents to public GitHub issues.
-
-Thank you for exploring ReliefMS and helping improve the project! 💙
-
----
+<a id="acknowledgements"></a>
 
 ## 🙏 Acknowledgements
 
-ReliefMS was developed with the goal of making school administrative work more organized through practical digital solutions.
-
-Special thanks to the open-source community and the developers behind the technologies used in this project, including React, TypeScript, Vite, Tailwind CSS, Supabase, Git, and GitHub.
+Built with appreciation for the open-source communities behind **React, TypeScript, Vite, Tailwind CSS, Supabase, jsPDF, Oxlint, Cloudflare Pages, and GitHub Pages**.
 
 ---
+
+<a id="author"></a>
 
 ## 👩‍💻 Author
 
@@ -1279,15 +778,15 @@ Special thanks to the open-source community and the developers behind the techno
 
 - GitHub: [@Jegathayini](https://github.com/Jegathayini)
 - Repository: [Teacher-Relief-Management-System](https://github.com/Jegathayini/Teacher-Relief-Management-System)
-- Live Application: [ReliefMS](https://teacher-relief-management-system.pages.dev/)
-- Guest Demo: [Explore ReliefMS](https://jegathayini.github.io/Teacher-Relief-Management-System/)
+- Full Application: [ReliefMS Live](https://teacher-relief-management-system.pages.dev/)
+- Interactive Guest Demo: [Explore ReliefMS Demo](https://jegathayini.github.io/Teacher-Relief-Management-System/)
 
 ---
 
 <div align="center">
 
-### 🎓 ReliefMS — Smart Teacher Relief Management System
+### 🎓 ReliefMS V2 — Smart Teacher Relief Management System
 
-**Making school relief management more organized, efficient, and accessible.** 🚀
+**Making school relief management smarter, fairer, and more resilient.** 🚀
 
 </div>
